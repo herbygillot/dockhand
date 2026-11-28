@@ -91,6 +91,17 @@ a5_refused_live() { jq -r '.error // ""' "$1" 2>/dev/null | matches -E 'would le
 # rc2's A5 failed on its own cleanup's (#371).
 a5_background() { pgrep -u "$(id -u)" -f 'dockhand.* (clean --automatic|serve --drain)' 2>/dev/null; }
 
+# a5_quiet waits, up to two minutes, for that background work to end, as
+# a person would, and says what was running before the step it names.
+a5_quiet() {
+	local tries=0
+	while [ -n "$(a5_background)" ] && [ "$tries" -lt 24 ]; do
+		sleep 5
+		tries=$((tries + 1))
+	done
+	printf '# background dockhand before %s: %s\n' "$1" "$(a5_background | tr '\n' ' ')" >>"$ROW_DIR/out.log"
+}
+
 act() {
 	# The candidate first, on its own copy as a home's default database,
 	# with no terminal to ask on; then the same copy, named.
@@ -108,19 +119,17 @@ act() {
 	# What the row's own commands started in the background is let end
 	# first, as a person would wait, with the product as shipped: no
 	# cleanup turned off (#371). The migration is judged once none runs.
+	a5_quiet "the migration"
 	local tries=0
-	while [ -n "$(a5_background)" ] && [ "$tries" -lt 24 ]; do
-		sleep 5
-		tries=$((tries + 1))
-	done
-	printf '# background dockhand before the migration: %s\n' "$(a5_background | tr '\n' ' ')" >>"$ROW_DIR/out.log"
-	tries=0
 	a5_status "$DH_BIN" "$ROW_DIR/after.json" || :
 	while a5_refused_live "$ROW_DIR/after.json" && [ "$tries" -lt 12 ]; do
 		sleep 10
 		tries=$((tries + 1))
 		a5_status "$DH_BIN" "$ROW_DIR/after.json" || :
 	done
+	# The candidate's own status started its cleanup in turn, which the
+	# older build's open would meet a second later (the rc3 full stage).
+	a5_quiet "the older build's open"
 	a5_status "$ROW_DIR/old/dockhand" "$ROW_DIR/refused.json" || :
 }
 
