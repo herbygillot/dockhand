@@ -22,6 +22,14 @@ dn4_header() { gh api -i repos/macports/macports-ports 2>/dev/null | tr -d '\r' 
 
 act() {
 	host_only "a near-spent GitHub budget" || return 0
+	# One credential, spent and read alike: gh's, which dockhand reads as
+	# GH_TOKEN first. full.sh unsets GH_TOKEN, so dockhand read its own
+	# Keychain login, whose budget the row's spending never touched, and
+	# rc3's outdated checked every port at 0 left (the rc3 full stage).
+	local token
+	token=$(gh auth token 2>/dev/null) || :
+	[ -n "$token" ] || { row_result "not run" "gh has no token to spend and to give dockhand as GH_TOKEN"; return 0; }
+	export GH_TOKEN=$token
 	local left n=0
 	left=$(dn4_header x-ratelimit-remaining)
 	printf 'x-ratelimit-remaining: %s\n' "$left" >"$ROW_DIR/remaining"
@@ -33,6 +41,7 @@ act() {
 	dh_json outdated "${ACCEPT_GO_PORT:?}" "${ACCEPT_RUST_PORT:?}" ${ACCEPT_DN4_PORTS:-libt3config contacts-cli} || :
 	dh_json update "${ACCEPT_GO_PORT:?}" --new --plan || :
 	dn4_wait_reset
+	unset GH_TOKEN
 }
 
 # dn4_wait_reset waits for the budget to come back, so the rows after

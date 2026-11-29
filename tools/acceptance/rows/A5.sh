@@ -95,6 +95,14 @@ a5_background() { pgrep -u "$(id -u)" -f 'dockhand.* (clean --automatic|serve --
 # a person would, and says what was running before the step it names.
 a5_quiet() {
 	local tries=0
+	# The cleanup a status starts as it ends can take a few seconds to
+	# appear: a look a second after the status found none, and the next
+	# open met it (the rc3 full stage).
+	while [ -z "$(a5_background)" ] && [ "$tries" -lt 5 ]; do
+		sleep 1
+		tries=$((tries + 1))
+	done
+	tries=0
 	while [ -n "$(a5_background)" ] && [ "$tries" -lt 24 ]; do
 		sleep 5
 		tries=$((tries + 1))
@@ -130,7 +138,13 @@ act() {
 	# The candidate's own status started its cleanup in turn, which the
 	# older build's open would meet a second later (the rc3 full stage).
 	a5_quiet "the older build's open"
+	tries=0
 	a5_status "$ROW_DIR/old/dockhand" "$ROW_DIR/refused.json" || :
+	while a5_refused_live "$ROW_DIR/refused.json" && [ "$tries" -lt 12 ]; do
+		sleep 10
+		tries=$((tries + 1))
+		a5_status "$ROW_DIR/old/dockhand" "$ROW_DIR/refused.json" || :
+	done
 }
 
 assert() {
