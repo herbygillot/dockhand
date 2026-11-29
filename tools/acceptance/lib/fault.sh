@@ -6,7 +6,12 @@
 # fault_proxy starts faultproxy in a mode, stall, reset, 5xx, or pass, and
 # says its address, for HTTPS_PROXY; FAULT_PROXY_PID is its process.
 fault_proxy() {
-	local mode=$1 bin="$ACCEPT_STATE/bin/faultproxy"
+	# Built once per source: a binary kept by name alone ran an older
+	# proxy's behaviour after the source changed (the rc3 full stage's
+	# D-N3, after ecad15f3).
+	local mode=$1 bin sum
+	sum=$(shasum -a 256 "${ACCEPT_REPO:?}/tools/acceptance/faultproxy/main.go" | cut -c1-12)
+	bin="$ACCEPT_STATE/bin/faultproxy-$sum"
 	if [ ! -x "$bin" ]; then
 		(cd "${ACCEPT_REPO:?}" && GOFLAGS=-mod=vendor go build -o "$bin" ./tools/acceptance/faultproxy) || return 1
 	fi
