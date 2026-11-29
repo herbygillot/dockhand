@@ -5,6 +5,12 @@
 # serve --uninstall removes it cleanly. C1's renewal is read here too.
 act() {
 	host_only "serve as a launchd agent overnight" || return 0
+	# A stopped S1 leaves its config, which ships to check only, and
+	# serve would run the night on it (the rc3 full stage).
+	if cmp -s "$(dirname "$ROW_DIR")/S1/config.toml" "${DOCKHAND_CONFIG:?}"; then
+		row_result "not run" "$DOCKHAND_CONFIG is the config a stopped S1 left; rerun S1's setup or put the config back first"
+		return 0
+	fi
 	allow_change "*"
 	dh setup || :
 	dh serve --install || return 0

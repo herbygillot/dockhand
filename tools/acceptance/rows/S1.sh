@@ -21,6 +21,12 @@ hours() { printf '%s' "${ACCEPT_S1_HOURS:-24}"; }
 
 setup() {
 	local maintainer=${ACCEPT_MAINTAINER:-@herbygillot}
+	# A run stopped before its teardown left the row's config in place
+	# (the rc3 full stage): it's put back as it was before that run first.
+	if [ -f "$ROW_DIR/config.toml" ] && [ -f "$ROW_DIR/config.before" ] && cmp -s "$ROW_DIR/config.toml" "${DOCKHAND_CONFIG:?}"; then
+		echo "S1: an earlier run's config was left in $DOCKHAND_CONFIG; putting back what it replaced" >&2
+		cp "$ROW_DIR/config.before" "$DOCKHAND_CONFIG"
+	fi
 	cp "${DOCKHAND_CONFIG:?}" "$ROW_DIR/config.before"
 	# Top-level keys before any table; the row's tables after the rest,
 	# which a fresh account's config has none of.
