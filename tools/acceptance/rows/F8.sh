@@ -1,7 +1,7 @@
 # stages: full
-# F8: Tart from Homebrew rather than MacPorts, and Tart older than 2.39
-# with a Golden Gate image: found; the old Tart refused before anything
-# clones.
+# F8: Tart from Homebrew rather than MacPorts, and Tart older than the
+# minimum (tart.MinimumVersion, 2.41.1 since v0.8.0) with a Golden Gate
+# image: found; the old Tart refused, by version, before anything clones.
 . "$ROW_LIB/fault.sh"
 # Its check names a branch of its own, made in setup: with earlier rows'
 # branches set aside, check -p found none (the rc6 full stage).
@@ -23,7 +23,7 @@ act() {
 	real=$(command -v tart)
 	mkdir -p "$brew"
 	printf '#!/bin/sh
-[ "$1" = --version ] && { echo "2.41.0"; exit 0; }
+[ "$1" = --version ] && { echo "2.41.1"; exit 0; }
 exec "%s" "$@"
 ' "$real" >"$brew/tart"
 	chmod +x "$brew/tart"
@@ -32,7 +32,7 @@ exec "%s" "$@"
 	PATH="$brew:$PATH" dh_json setup </dev/null || :
 }
 assert() {
-	grep -q '2.39' "$ROW_DIR/out.log" || { row_fail "the old Tart wasn't refused by version"; return; }
+	grep -qE 'Tart 2\.38\.0 is installed; Dockhand requires [0-9.]+ or later' "$ROW_DIR/out.log" || { row_fail "the old Tart wasn't refused by version"; return; }
 	grep -q "Tart isn't installed" "$ROW_DIR/out.log" && { row_fail "the Tart ahead on PATH wasn't found"; return; }
 	row_pass "the old Tart was refused by version, and the Tart ahead on PATH was found"
 }

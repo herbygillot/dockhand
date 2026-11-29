@@ -13,7 +13,9 @@ act() {
 	# the row is for (Codex's cold read at 2cdaf571, #232).
 	proxy=$(fault_proxy stall-body -after 65536) || { row_fail "the stalling proxy didn't start"; return 0; }
 	SECONDS=0
-	env -u NO_PROXY -u no_proxy HTTPS_PROXY="$proxy" https_proxy="$proxy" with_timeout 600 "$DH_BIN" update "$(port)" --plan >>"$ROW_DIR/out.log" 2>&1 || :
+	# with_timeout is the harness's function, which env can't run: it
+	# runs env, which runs dockhand (the rc3 full stage).
+	with_timeout 600 env -u NO_PROXY -u no_proxy HTTPS_PROXY="$proxy" https_proxy="$proxy" "$DH_BIN" update "$(port)" --plan >>"$ROW_DIR/out.log" 2>&1 || :
 	printf '%s\n' "$SECONDS" >"$ROW_DIR/seconds"
 	fault_proxy_stop
 }

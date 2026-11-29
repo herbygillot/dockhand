@@ -39,7 +39,9 @@ act() {
 	path=$(dr4_path)
 	# Proven missing before it's judged: none of MacPorts' programs on the
 	# PATH the command gets, and none named by the variables dockhand reads.
-	if PATH="$path" command -v port port-tclsh portindex >/dev/null 2>&1; then
+	# A fresh shell's lookup: this one's hash remembers where it found
+	# them before (the rc2 full stage).
+	if env PATH="$path" sh -c 'command -v port || command -v port-tclsh || command -v portindex' >/dev/null 2>&1; then
 		echo "still found" >"$ROW_DIR/macports.unmissing"
 	fi
 	from=$(log_size "$ROW_DIR/out.log")

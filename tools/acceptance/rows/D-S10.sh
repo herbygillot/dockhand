@@ -39,7 +39,7 @@ assert() {
 	status=$(grep -l "^status $DS10_BRANCH$" "$ROW_DIR"/json/*.json.args 2>/dev/null | head -1)
 	jq -e '.result.branches[0].on_master // empty' "${status%.args}" >/dev/null ||
 		{ row_fail "status didn't say it landed elsewhere"; return; }
-	grep -q "its changes are on master already" "$ROW_DIR/out.log" && grep -q "dockhand archive $DS10_BRANCH" "$ROW_DIR/out.log" ||
+	grep -q "its changes are on master already" "$ROW_DIR/out.log" && grep -qE "dockhand archive (-b )?$DS10_BRANCH" "$ROW_DIR/out.log" ||
 		{ row_fail "status didn't offer archive"; return; }
 	row_pass "status said it landed by another route, and offered archive"
 }
