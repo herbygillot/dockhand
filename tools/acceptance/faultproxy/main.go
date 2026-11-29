@@ -102,5 +102,11 @@ func serve(conn net.Conn, mode string, after int64) {
 		return
 	}
 	log.Printf("stalled %s after %d bytes", request.Host, sent)
-	_, _ = io.Copy(io.Discard, upstream)
+	// The host is let go, and the client's connection is held until the
+	// client closes it: held only as long as the host's, it closed when
+	// the host closed its own, about two minutes on, and the client saw
+	// an end, not a stall (the rc3 full stage's D-N3).
+	_ = upstream.Close()
+	_, _ = io.Copy(io.Discard, conn)
+	log.Printf("client closed %s after the stall", request.Host)
 }

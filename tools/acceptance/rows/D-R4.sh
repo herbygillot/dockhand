@@ -46,7 +46,12 @@ act() {
 	fi
 	from=$(log_size "$ROW_DIR/out.log")
 	exited=0
-	env -u PORT_TCLSH_BIN -u PORTINDEX_BIN PATH="$path" "$DH_BIN" update "$(port)" --new --plan >>"$ROW_DIR/out.log" 2>&1 || exited=$?
+	# dockhand looks for port-tclsh on PATH and then in /opt/local/bin, as
+	# MacPorts installs it, so a PATH without it finds it there still and
+	# plans (rc3's full stage). MacPorts gone is stood in for by naming a
+	# port-tclsh that isn't there, which dockhand refuses, naming it,
+	# rather than searching on.
+	env -u PORTINDEX_BIN PORT_TCLSH_BIN="$ROW_DIR/gone/bin/port-tclsh" PATH="$path" "$DH_BIN" update "$(port)" --new --plan >>"$ROW_DIR/out.log" 2>&1 || exited=$?
 	echo "[exit $exited]" >>"$ROW_DIR/out.log"
 	tail -c +"$((from + 1))" "$ROW_DIR/out.log" >"$ROW_DIR/macports.out"
 	echo "$exited" >"$ROW_DIR/macports.exit"
