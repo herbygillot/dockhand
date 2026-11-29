@@ -39,7 +39,7 @@ func TestArchiveTakesTheWorktreeAndPathBringsItBack(t *testing.T) {
 
 	// A worktree with edits of its own stays, and says why.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine\n"), 0o644))
-	archived, _, err := cmdtest.Dockhand(t, "archive", "jq-update")
+	archived, _, err := cmdtest.Dockhand(t, "archive", "jq-update", "--yes")
 	require.NoError(t, err)
 	require.Contains(t, cmdtest.Flat(archived), "Archived jq-update; its worktree was kept because it has untracked files: notes.txt. dockhand archive --discard -b jq-update removes the worktree and its edits.")
 	// Throwing it away is said where it's asked (the outdated-ports
@@ -141,7 +141,7 @@ func TestArchiveAsksCommitOrDiscard(t *testing.T) {
 	cmdtest.Setenv(t, "MACPORTS_TREE", w.Clone)
 
 	var out, errs bytes.Buffer
-	err = cmdtest.RunFor(t, t.Context(), []string{"archive", "jq-update"}, term.Streams{In: strings.NewReader("c\n"), Out: &out, Err: &errs}.AsTerminal())
+	err = cmdtest.RunFor(t, t.Context(), []string{"archive", "jq-update", "--yes"}, term.Streams{In: strings.NewReader("c\n"), Out: &out, Err: &errs}.AsTerminal())
 	require.NoError(t, err)
 	require.Contains(t, errs.String(), "jq-update's worktree stays for now: it has uncommitted edits to textproc/jq/Portfile.\n? commit them, discard them, or keep the worktree? ")
 	require.Contains(t, out.String(), "Archived jq-update and removed its worktree.")

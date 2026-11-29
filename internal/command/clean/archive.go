@@ -32,6 +32,7 @@ A worktree with uncommitted edits or untracked files is asked about on a
 terminal: commit them, as tidy would, where its plan needs no words from
 you; discard them; or keep the worktree. A script keeps it and says so;
 --discard removes it, edits and all, and --keep-worktree keeps any worktree.
+--yes is accepted for scripts but never chooses what to do with edits.
 A pull request still open is said, with how to close it: archive never
 closes it. To forget an archived branch for good, run dockhand clean --delete -b
 BRANCH; add --plan to see what it will remove first.`,
@@ -101,6 +102,7 @@ BRANCH; add --plan to see what it will remove first.`,
 			return nil
 		},
 	}
+	cmd.Flags().BoolP("yes", "y", false, "accepted for scripts; does not answer prompts")
 	cmd.Flags().BoolVar(&undo, "undo", false, "bring an archived branch back")
 	cmd.Flags().BoolVar(&keep, "keep-worktree", false, "keep the worktree")
 	cmd.Flags().BoolVar(&discard, "discard", false, "remove the worktree, including any uncommitted edits and untracked files")
