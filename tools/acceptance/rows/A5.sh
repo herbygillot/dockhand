@@ -85,11 +85,24 @@ a5_status_yes() {
 # on the database, which the candidate does rather than migrate under them.
 a5_refused_live() { jq -r '.error // ""' "$1" 2>/dev/null | matches -E 'would leave them unable to record what they do|would prevent them from recording further work|another dockhand process is running on this Mac'; }
 
-# a5_background is dockhand's own background work the row's commands
-# started, still running: the automatic cleanup a status starts, and a
-# drain. A migration rightly waits for every dockhand on the Mac, and
-# rc2's A5 failed on its own cleanup's (#371).
-a5_background() { pgrep -u "$(id -u)" -f 'dockhand.* (clean --automatic|serve --drain)' 2>/dev/null; }
+# a5_background is every other process named dockhand that's running, by
+# the rule a migration's quiet check judges by (procid.Named): the
+# automatic cleanup a status starts, a drain, or anything else of
+# dockhand's. A migration rightly waits for every dockhand on the Mac, and
+# rc2's A5 failed on its own cleanup's (#371); a narrower look, at the
+# cleanup's command line alone, found nothing where the open met one.
+a5_background() { pgrep -x dockhand 2>/dev/null; }
+
+# a5_said_refusal records, where a status was refused for live work, the
+# dockhand processes running as the refusal was read, for the stage's
+# report.
+a5_said_refusal() {
+	a5_refused_live "$1" || return 0
+	{
+		printf '# refused for live work (%s); dockhand processes now:\n' "$1"
+		ps -axo pid,ppid,stat,lstart,command 2>/dev/null | grep -i '[d]ockhand' || :
+	} >>"$ROW_DIR/out.log"
+}
 
 # a5_quiet waits, up to two minutes, for that background work to end, as
 # a person would, and says what was running before the step it names.
@@ -112,12 +125,20 @@ a5_quiet() {
 
 act() {
 	# The candidate first, on its own copy as a home's default database,
-	# with no terminal to ask on; then the same copy, named.
+	# with no terminal to ask on; then the same copy, named. Earlier rows'
+	# background work is let end first.
+	a5_quiet "the candidate's first open"
 	env -u DOCKHAND_DB HOME="$ROW_DIR/release-home" "$DH_BIN" --json --tree "$ACCEPT_REAL_TREE" status --all >"$ROW_DIR/release.json" 2>"$ROW_DIR/release.json.err" || :
 	A5_RELEASE_SCHEMA=$(sqlite3 "$ROW_DIR/release-home/.dockhand/dockhand.db" 'PRAGMA user_version')
+	a5_quiet "the candidate's named open"
 	DOCKHAND_DB="$ROW_DIR/release-home/.dockhand/dockhand.db" "$DH_BIN" --json --tree "$ACCEPT_REAL_TREE" status --all >"$ROW_DIR/named.json" 2>"$ROW_DIR/named.json.err" || :
+	# The candidate's statuses each start their cleanup, which the older
+	# build's open met a second later (the rc3 full stage, on 1cd6453c).
+	a5_quiet "the older build's first open"
 	a5_status "$ROW_DIR/old/dockhand" "$ROW_DIR/before.json" || :
+	a5_said_refusal "$ROW_DIR/before.json"
 	if a5_refused_release "$ROW_DIR/before.json"; then
+		a5_quiet "the older build's answered open"
 		a5_status_yes "$ROW_DIR/old/dockhand" "$ROW_DIR/before.json" || :
 	fi
 	# The older build's status starts its automatic cleanup in the
@@ -130,6 +151,7 @@ act() {
 	a5_quiet "the migration"
 	local tries=0
 	a5_status "$DH_BIN" "$ROW_DIR/after.json" || :
+	a5_said_refusal "$ROW_DIR/after.json"
 	while a5_refused_live "$ROW_DIR/after.json" && [ "$tries" -lt 12 ]; do
 		sleep 10
 		tries=$((tries + 1))
@@ -140,6 +162,7 @@ act() {
 	a5_quiet "the older build's open"
 	tries=0
 	a5_status "$ROW_DIR/old/dockhand" "$ROW_DIR/refused.json" || :
+	a5_said_refusal "$ROW_DIR/refused.json"
 	while a5_refused_live "$ROW_DIR/refused.json" && [ "$tries" -lt 12 ]; do
 		sleep 10
 		tries=$((tries + 1))
