@@ -3,6 +3,27 @@
 # expiry and the daily look at serve.outdated_at: the look runs, PR states
 # refresh, the login renews without a prompt, notifications arrive, and
 # serve --uninstall removes it cleanly. C1's renewal is read here too.
+
+# b7_config gives serve's daily look a maintainer to look for: the config's
+# own, else ACCEPT_SERVE_MAINTAINER, written at its top, the config as it
+# was kept for teardown to put back; with neither, the row isn't run. An
+# emptied config with only outdated_at let serve refuse its look, "set
+# maintainer", and the night tested nothing (the rc3 full stage).
+b7_config() {
+	local config=${DOCKHAND_CONFIG:?}
+	[ -f "$config" ] || : >"$config"
+	cp "$config" "$ROW_DIR/config.before"
+	grep -qE '^[[:space:]]*maintainer[[:space:]]*=' "$config" && return 0
+	if [ -z "${ACCEPT_SERVE_MAINTAINER:-}" ]; then
+		row_result "not run" "$config names no maintainer for serve's daily look, and ACCEPT_SERVE_MAINTAINER is unset"
+		return 1
+	fi
+	{
+		printf 'maintainer = "%s"\n' "$ACCEPT_SERVE_MAINTAINER"
+		cat "$ROW_DIR/config.before"
+	} >"$config"
+}
+
 act() {
 	host_only "serve as a launchd agent overnight" || return 0
 	# A stopped S1 leaves its config, which ships to check only, and
@@ -11,6 +32,7 @@ act() {
 		row_result "not run" "$DOCKHAND_CONFIG is the config a stopped S1 left; rerun S1's setup or put the config back first"
 		return 0
 	fi
+	b7_config || return 0
 	allow_change "*"
 	dh setup || :
 	dh serve --install || return 0
@@ -29,6 +51,8 @@ act() {
 # do (the rc6 full stage).
 teardown() {
 	"$DH_BIN" serve --uninstall >/dev/null 2>&1 || :
+	[ -f "$ROW_DIR/config.before" ] && cp "$ROW_DIR/config.before" "$DOCKHAND_CONFIG"
+	return 0
 }
 
 assert() {

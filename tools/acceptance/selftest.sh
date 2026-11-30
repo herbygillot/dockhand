@@ -157,6 +157,41 @@ else
 	fail=1
 fi
 
+# B7 gives serve's daily look a maintainer: an emptied config with only
+# outdated_at gets ACCEPT_SERVE_MAINTAINER at its top, and with none the
+# row isn't run (the rc3 full stage, where serve refused its look).
+b7_case() {
+	local maintainer=$1 config=$2 want=$3 got
+	tmp=$(mktemp -d "${TMPDIR:-/tmp}/dockhand-selftest.XXXXXX")
+	mkdir -p "$tmp/row"
+	printf '%b' "$config" >"$tmp/config.toml"
+	(
+		export ACCEPT_STATE="$tmp" ACCEPT_STAGE=full ACCEPT_DRY=0 ROW_DIR="$tmp/row" ROW_ID=B7 ROW_LIB="$here/lib"
+		export DOCKHAND_CONFIG="$tmp/config.toml" ACCEPT_SERVE_MAINTAINER="$maintainer" HOME="$tmp"
+		# shellcheck source=lib/common.sh
+		. "$here/lib/common.sh"
+		# shellcheck source=lib/protocol.sh
+		. "$here/lib/protocol.sh"
+		say() { :; }
+		# shellcheck disable=SC1090
+		. "$here/rows/B7.sh"
+		if b7_config; then echo configured >"$tmp/row/b7"; fi
+	) >/dev/null 2>&1 || :
+	got=$(cat "$tmp/row/b7" 2>/dev/null || cat "$tmp/row/result" 2>/dev/null || echo "nothing")
+	case "$want" in
+	configured) grep -q '^maintainer = "@ada"$' "$tmp/config.toml" && grep -q 'outdated_at' "$tmp/config.toml" || got="$got, but the config is $(tr '\n' '|' <"$tmp/config.toml")" ;;
+	esac
+	if [ "$got" = "$want" ]; then
+		echo "selftest: B7 with maintainer \"$maintainer\" is $got"
+	else
+		echo "selftest: B7 with maintainer \"$maintainer\" is $got, not $want"
+		fail=1
+	fi
+	rm -rf "$tmp"
+}
+b7_case @ada '[serve]\noutdated_at = "03:00"\n' configured
+b7_case '' '[serve]\noutdated_at = "03:00"\n' "not run"
+
 # A pause (pause.sh) stops the run at the next row boundary, with the
 # rows left written for --rows-file (#225).
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dockhand-selftest.XXXXXX")
