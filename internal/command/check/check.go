@@ -369,7 +369,7 @@ this process. dockhand wait check-42 --for 9m follows it further.`,
 	cmd.Flags().BoolVar(&fresh, "fresh", false, "build every port, reusing no earlier build's result")
 	cmd.Flags().BoolVar(&keep, "keep", false, "retain stopped Tart VMs for dockhand shell, or leave the branch's versions active in a local prefix")
 	cmd.Flags().StringVar(&variants, "variants", "", "build the one port checked with these variants, +name -name, or each: its defaults, then each variant it declares")
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --variants each, make its builds without asking; keep no failure clone")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --variants each, make its builds without asking; keep no failure clone; no effect with --baseline")
 	cmd.MarkFlagsMutuallyExclusive("plan", "yes")
 	cmd.MarkFlagsMutuallyExclusive("baseline", "also")
 	cmd.MarkFlagsMutuallyExclusive("baseline", "keep")
@@ -407,7 +407,7 @@ func baselineFlags(cmd *cobra.Command, baseline bool, of string, compared func()
 		return nil
 	}
 	var given []string
-	for _, name := range []string{"on", "build", "variants", "tests", "fresh", "head", "staged", "working-tree", "include", "replace", "yes"} {
+	for _, name := range []string{"on", "build", "variants", "tests", "fresh", "head", "staged", "working-tree", "include", "replace"} {
 		if cmd.Flags().Changed(name) {
 			given = append(given, "--"+name)
 		}
