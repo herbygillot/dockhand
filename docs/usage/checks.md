@@ -369,7 +369,14 @@ stop is sent root's kill to the build itself, never to its sudo, and where even
 that can't be sent the cancel stays unfinished, with the same command. A sudo
 set to log a command's input hands the build a pipe in place of the check's
 lock, so on such a Mac every root build is refused before it starts anything,
-saying why. Restoring active versions leaves
+saying why. A root build's guest program killed by a signal dockhand didn't
+send, as `sudo kill -9` from another terminal, is not tried again, and the
+check says it was killed. Neither is a root build that ends before it finishes
+for a cause dockhand can't name, as when sudo refuses the password, the
+password times out, or no sudoers rule matches: another attempt would meet the
+same refusal or ask for the password twice. A guest program that reports an
+error is still tried again, so faults in the environment keep their retry.
+Restoring active versions leaves
 newly built images inactive and unrequested for MacPorts' `port reclaim`. Where
 the check changed a port's active version, the newer one stays installed but
 inactive, and the check's last line names each such port: `Left installed but
