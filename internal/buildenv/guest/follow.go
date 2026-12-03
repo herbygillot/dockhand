@@ -516,7 +516,7 @@ func (f *Follower) Follow(ctx context.Context, g Guest, started Run, job builden
 				building = last.Building
 			}
 			log, _ := g.Read(ctx, f.Root+"/runner.log", true)
-			return lost(buildenv.Infrastructure("the guest program stopped before it finished: %s", strings.TrimSpace(tail(string(log), 400))))
+			return lost(stoppedShort(log))
 		}
 	}
 }
@@ -552,7 +552,17 @@ func (f *Follower) ended(ctx context.Context, g Guest, job buildenv.Job, build b
 		return lost(cause)
 	}
 	log, _ := g.Read(ctx, f.Root+"/runner.log", true)
-	return lost(buildenv.Infrastructure("the guest program stopped before it finished: %s", strings.TrimSpace(tail(string(log), 400))))
+	return lost(stoppedShort(log))
+}
+
+// stoppedShort is a guest program that stopped before it finished, as its
+// log's last words say why, or that it recorded none: an empty reason
+// printed as "finished: " (rc3's G9).
+func stoppedShort(log []byte) error {
+	if why := strings.TrimSpace(tail(string(log), 400)); why != "" {
+		return buildenv.Infrastructure("the guest program stopped before it finished: %s", why)
+	}
+	return buildenv.Infrastructure("the guest program stopped before it finished, and recorded no cause in its log")
 }
 
 // buildingWords is what the guest is building, and how far it is, as

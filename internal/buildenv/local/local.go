@@ -285,7 +285,7 @@ func (l *Local) Execute(ctx context.Context, job buildenv.Job, build buildenv.Bu
 		return err
 	}
 	build.Progress(fmt.Sprintf("building in %s (%s)", prefix, map[bool]string{true: "as root", false: "as you"}[len(sudo) > 0]))
-	follower := &guest.Follower{Prefix: prefix, Root: dir, Poll: l.Poll, Ended: func() error { return started.killed(prefix) }}
+	follower := &guest.Follower{Prefix: prefix, Root: dir, Poll: l.Poll, Ended: func() error { return started.ended(prefix) }}
 	release, _ := hostRelease(job.Environment.Platform)
 	err = follower.Follow(ctx, hostGuest{}, started, job, build, release)
 	select {
@@ -625,7 +625,7 @@ func (l *Local) start(dir, prefix, check string, sudo []string, inSession bool, 
 		log.Close()
 		return nil, err
 	}
-	run := &localRun{done: make(chan struct{}), starter: started, lock: lock.Name()}
+	run := &localRun{done: make(chan struct{}), starter: started, lock: lock.Name(), dir: dir, root: len(sudo) > 0}
 	go func() {
 		defer log.Close()
 		defer close(run.done)
@@ -1114,25 +1114,78 @@ type localRun struct {
 	// lock is the attempt's launch lock's path, which the starter holds
 	// for as long as it lives.
 	lock string
+	// dir is the attempt's directory, where the starter records how its
+	// child ended, and root says its child is a sudo.
+	dir  string
+	root bool
 	// stopped is dockhand's own Stop, whose signal is its own.
 	stopped atomic.Bool
 }
 
-// killed is why the program ended where a signal dockhand didn't send
-// ended it, as kill -9 of its group, sudo dying of it too: someone's
-// choice, which another attempt would only meet again, so none is made
-// (rc7's G9 on the M1, 2026-11-02); nil for one that exited with a
-// status, as a crash, which is tried again, or that dockhand stopped. The
-// starter ends as its child did, by its signal raised again.
-func (r *localRun) killed(prefix string) error {
+// ended is why the guest program's process ended short of its results,
+// where it isn't tried again; nil for an end another attempt may meet
+// differently, or dockhand's own stop. The starter, which waited for its
+// child, owns how it ended (starter.End), and dockhand's wait on the
+// starter answers only where it wrote nothing, as when it was killed
+// itself (architecture's ruling on rc3's G9, 2026-12-03):
+//   - a signal dockhand didn't send, as kill -9 of the guest's group, or
+//     of the sudo or the starter: someone's choice, which another attempt
+//     would only meet again (rc7's G9 on the M1, 2026-11-02);
+//   - a sudo that ended with 128 and SIGKILL's or SIGTERM's number, as one
+//     in a terminal's session says its command's kill, read as the kill;
+//   - a stop asked of the starter by another dockhand: its own;
+//   - any other end of a root build, a status with no cause dockhand can
+//     name: root is tried again only for a cause known to be the
+//     environment's, so it isn't;
+//   - any other end as the person, as a crash: tried again.
+func (r *localRun) ended(prefix string) error {
+	if r.stopped.Load() {
+		return nil
+	}
+	end, found, err := starter.ReadEnd(r.dir)
+	switch {
+	case err != nil:
+		// A record that can't be read isn't none: the wait on the starter
+		// can't tell its own signal from another's, so it isn't asked.
+	case found && end.Stopped:
+		return buildenv.NotTriedAgain("the guest program in %s was stopped by its starter, which another dockhand asked to stop it; no other attempt was made", prefix)
+	case found && end.Signal != 0:
+		return killedOutside(prefix, fmt.Sprintf("signal: %v", syscall.Signal(end.Signal)))
+	case found && r.root && (end.Exit == 128+int(syscall.SIGKILL) || end.Exit == 128+int(syscall.SIGTERM)):
+		return killedOutside(prefix, fmt.Sprintf("its sudo exited with status %d, as for signal: %v", end.Exit, syscall.Signal(end.Exit-128)))
+	}
 	var exit *exec.ExitError
-	if r.stopped.Load() || !errors.As(r.err, &exit) {
+	if !found && err == nil && errors.As(r.err, &exit) {
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return killedOutside(prefix, exit.String())
+		}
+	}
+	if !r.root {
 		return nil
 	}
-	if status, ok := exit.Sys().(syscall.WaitStatus); !ok || !status.Signaled() {
-		return nil
+	// A starter that couldn't record itself started nothing, as where
+	// its directory can't be written: the environment's, tried again.
+	if log, readErr := os.ReadFile(filepath.Join(r.dir, "runner.log")); !found && readErr == nil {
+		if _, unrecorded := starter.Unrecorded(r.err, log); unrecorded {
+			return nil
+		}
 	}
-	return buildenv.NotTriedAgain("the guest program in %s was killed by a signal dockhand didn't send (%v); a kill is someone's choice, so no other attempt was made, and dockhand check runs it again", prefix, exit)
+	how := "its starter recorded no end"
+	switch {
+	case found:
+		how = fmt.Sprintf("its sudo exited with status %d", end.Exit)
+	case err != nil:
+		how = err.Error()
+	case r.err != nil:
+		how = fmt.Sprintf("its starter recorded no end, and ended with %v", r.err)
+	}
+	return buildenv.NotTriedAgain("the guest program in %s ran as root and ended before it finished, with no cause dockhand can name (%s); as root, no other attempt is made without one, and dockhand check runs it again", prefix, how)
+}
+
+// killedOutside is a guest program killed by a signal dockhand didn't
+// send, how saying how that was seen.
+func killedOutside(prefix, how string) error {
+	return buildenv.NotTriedAgain("the guest program in %s was killed by a signal dockhand didn't send (%s); a kill is someone's choice, so no other attempt was made, and dockhand check runs it again", prefix, how)
 }
 
 func (r *localRun) Done() <-chan struct{} { return r.done }

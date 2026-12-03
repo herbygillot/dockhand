@@ -144,6 +144,59 @@ func Start(spec Spec) (*exec.Cmd, error) {
 	return command, nil
 }
 
+// EndName is the starter's record, in the build's directory, of how its
+// child ended, written before the starter ends itself.
+const EndName = "ended.json"
+
+// End is how the starter's child ended, as the process that waited for it
+// saw it: the status it exited with, or the signal that ended it, and
+// whether the starter was asked to stop and stopped it, its own signal.
+// It owns why the build ended, where dockhand's wait on the starter sees
+// only what the starter raised again; a starter killed outright writes
+// none (rc3's G9: a sudo between the guest and the starter can end with a
+// status where its command was killed).
+type End struct {
+	Exit    int  `json:"exit"`
+	Signal  int  `json:"signal,omitempty"`
+	Stopped bool `json:"stopped,omitempty"`
+}
+
+// ReadEnd reads the starter's record of its child's end: found false where
+// none was written, an error where one can't be read.
+func ReadEnd(directory string) (End, bool, error) {
+	data, err := os.ReadFile(filepath.Join(directory, EndName))
+	if errors.Is(err, os.ErrNotExist) {
+		return End{}, false, nil
+	}
+	if err != nil {
+		return End{}, false, err
+	}
+	var end End
+	if err := json.Unmarshal(data, &end); err != nil {
+		return End{}, false, fmt.Errorf("the starter's record of its build's end %s can't be read: %v", filepath.Join(directory, EndName), err)
+	}
+	return end, true, nil
+}
+
+// recordEnd writes the child's end, from its wait; a record that can't be
+// written leaves dockhand its wait on the starter.
+func recordEnd(directory string, waited error, stopped bool) {
+	end := End{Stopped: stopped}
+	var exit *exec.ExitError
+	switch {
+	case errors.As(waited, &exit):
+		end.Exit = exit.ExitCode()
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			end.Exit, end.Signal = -1, int(status.Signal())
+		}
+	case waited != nil:
+		end.Exit = -1
+	}
+	if data, err := json.Marshal(end); err == nil {
+		_ = atomicfile.Write(filepath.Join(directory, EndName), data, 0o644)
+	}
+}
+
 // LockName is where a build's directory says the path of the launch lock
 // its starter holds, written by the launcher before the starter's fork.
 const LockName = "launch.lock.path"
@@ -264,6 +317,7 @@ func Main(args []string) int {
 	go func() { waited = child.Wait(); close(ended) }()
 	select {
 	case <-ended:
+		recordEnd(*directory, waited, false)
 		return exitOf(waited)
 	case <-asked:
 	}
@@ -277,7 +331,9 @@ func Main(args []string) int {
 	_ = syscall.Kill(-self.PID, stop)
 	select {
 	case <-ended:
+		recordEnd(*directory, waited, true)
 	case <-time.After(*grace):
+		recordEnd(*directory, nil, true)
 	}
 	// The last act: SIGKILL to its own group, with no number, which it
 	// dies by too, so it can't outlive it and look afterwards (Apple's
@@ -299,11 +355,20 @@ func exitOf(err error) int {
 	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		signal.Reset(status.Signal())
 		_ = syscall.Kill(os.Getpid(), status.Signal())
-		// A signal that doesn't end a process ends here as its number.
+		// kill(2) to itself returns before a multi-threaded process has
+		// ended of it, and an exit straight after won the race: the
+		// starter exited 137 where its sudo died of SIGKILL, and dockhand
+		// read a status (rc3's G9). It waits to be ended; a signal that
+		// doesn't end a process ends here as its number.
+		time.Sleep(raisedWait)
 		return 128 + int(status.Signal())
 	}
 	return exit.ExitCode()
 }
+
+// raisedWait is how long the starter waits to be ended by the signal it
+// raised again, before it exits with the signal's number.
+const raisedWait = time.Second
 
 // ReadRecord reads the starter's record in a build's directory: found false
 // where none was written, which says no starter ran the build; an error
@@ -484,7 +549,7 @@ func stopSudo(child *exec.Cmd, ended <-chan struct{}, directory string, self pro
 	}
 	select {
 	case <-ended:
-		return finishSudo(self, root)
+		return finishSudo(directory, self, root)
 	case <-time.After(grace):
 	}
 	if guestPID > 0 && guestStart != "" {
@@ -495,7 +560,7 @@ func stopSudo(child *exec.Cmd, ended <-chan struct{}, directory string, self pro
 		root("KILL", how, guestPID, guestStart)
 		select {
 		case <-ended:
-			return finishSudo(self, root)
+			return finishSudo(directory, self, root)
 		case <-time.After(grace):
 		}
 	}
@@ -504,7 +569,7 @@ func stopSudo(child *exec.Cmd, ended <-chan struct{}, directory string, self pro
 	// sudo, until the sudo ends.
 	fmt.Fprintf(os.Stderr, "dockhand: the root build's sudo, PID %d, didn't end; the starter keeps its lock until it does\n", sudo)
 	<-ended
-	return finishSudo(self, root)
+	return finishSudo(directory, self, root)
 }
 
 // finishSudo is the starter's last act once its sudo has ended: what is
@@ -512,7 +577,8 @@ func stopSudo(child *exec.Cmd, ended <-chan struct{}, directory string, self pro
 // sent by the root stop, which the starter dies by; where that can't be
 // sent, its own SIGKILL to its group, which leaves root's members for the
 // stop to name.
-func finishSudo(self procid.Process, root func(signal, how string, pid int, start string) bool) int {
+func finishSudo(directory string, self procid.Process, root func(signal, how string, pid int, start string) bool) int {
+	recordEnd(directory, nil, true)
 	root("KILL", "group", self.PID, self.Start)
 	// Reached only where the root stop couldn't send it.
 	_ = syscall.Kill(0, syscall.SIGKILL)

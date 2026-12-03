@@ -315,13 +315,13 @@ func TestAGuestKilledFromOutsideIsntTriedAgain(t *testing.T) {
 
 	// A crash, an exit with a status, is tried again; dockhand's own stop
 	// is its own.
-	crashed := &localRun{err: exec.Command("/bin/sh", "-c", "exit 1").Run()}
-	require.NoError(t, crashed.killed(prefix))
+	crashed := &localRun{err: exec.Command("/bin/sh", "-c", "exit 1").Run(), dir: t.TempDir()}
+	require.NoError(t, crashed.ended(prefix))
 	signaled := exec.Command("/bin/sh", "-c", "kill -9 $$").Run()
-	require.Error(t, (&localRun{err: signaled}).killed(prefix))
-	stopped := &localRun{err: signaled}
+	require.Error(t, (&localRun{err: signaled, dir: t.TempDir()}).ended(prefix))
+	stopped := &localRun{err: signaled, dir: t.TempDir()}
 	stopped.stopped.Store(true)
-	require.NoError(t, stopped.killed(prefix))
+	require.NoError(t, stopped.ended(prefix))
 }
 
 // dockhand undo check-N puts back a prefix a check left changed, or kept

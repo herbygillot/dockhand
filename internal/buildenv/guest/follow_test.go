@@ -79,3 +79,13 @@ func TestAStalledBuildIsEndedAndTriedAgain(t *testing.T) {
 	require.Equal(t, model.OutcomeInterrupted, build.recorded[0].Result.Outcome)
 	require.True(t, slices.ContainsFunc(build.said, func(line string) bool { return strings.Contains(line, "libharbor's log has grown by nothing for") }), "%q", build.said)
 }
+
+// A guest program that stopped before it finished is said with its log's
+// last words, or as having recorded none: never with an empty reason after
+// a colon (rc3's G9).
+func TestAStopShortSaysItsCauseOrThatNoneWasRecorded(t *testing.T) {
+	t.Parallel()
+	require.EqualError(t, stoppedShort([]byte("the runner's last words\n")), "provider infrastructure failed: the guest program stopped before it finished: the runner's last words")
+	require.EqualError(t, stoppedShort(nil), "provider infrastructure failed: the guest program stopped before it finished, and recorded no cause in its log")
+	require.EqualError(t, stoppedShort([]byte(" \n")), "provider infrastructure failed: the guest program stopped before it finished, and recorded no cause in its log")
+}

@@ -151,6 +151,44 @@ func TestTheStarterRecordsItselfAndRunsTheBuild(t *testing.T) {
 	require.Equal(t, boot, record.Boot)
 }
 
+// The starter records how its child ended before it ends itself: the
+// status it exited with, or the signal that ended it, which the starter
+// then dies of too, not exiting with 128 and its number, which raced the
+// signal it raised (rc3's G9); and a stop asked of it is said as its own
+// (architecture's ruling on rc3's G9, 2026-12-03).
+func TestTheStarterRecordsHowItsBuildEnded(t *testing.T) {
+	t.Parallel()
+	started, dir, _, _ := launched(t, "/bin/sh", "-c", "exit 3")
+	require.Error(t, started.Wait())
+	end, found, err := ReadEnd(dir)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, End{Exit: 3}, end)
+
+	for range 5 {
+		started, dir, _, _ = launched(t, "/bin/sh", "-c", "kill -9 $$")
+		var exit *exec.ExitError
+		require.ErrorAs(t, started.Wait(), &exit)
+		status, ok := exit.Sys().(syscall.WaitStatus)
+		require.True(t, ok && status.Signaled(), "the starter died of its build's signal: %v", exit)
+		require.Equal(t, syscall.SIGKILL, status.Signal())
+		end, found, err = ReadEnd(dir)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, End{Exit: -1, Signal: int(syscall.SIGKILL)}, end)
+	}
+
+	started, dir, lock, _ := launched(t, "/bin/sh", "-c", "exec /bin/sleep 60")
+	waited := make(chan error, 1)
+	go func() { waited <- started.Wait() }()
+	require.NoError(t, Stop(t.Context(), dir, lock, 10*time.Second))
+	<-waited
+	end, found, err = ReadEnd(dir)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, end.Stopped, "%+v", end)
+}
+
 // A stop signals the starter, which stops its group and ends; the stop sees
 // the end, the lock free and the group gone: ended. A shell that handed
 // over to another program is in the group all the same.
