@@ -25,7 +25,10 @@ g9_stops() {
 
 act() {
 	host_only "a foreground check in /opt/local, at dhtest's terminal" || return 0
-	checkpoint "remove every sudo rule of dhtest's that asks no password, G8's among them, and stay at the terminal full.sh runs in: G9's check asks dhtest's password at its start and again at its put-back, and you'll be asked to kill its program from another terminal" || return 0
+	# A non-admin dhtest with no rule left has no sudo at all, and dockhand
+	# rightly refuses, so nothing is tested (the rc3 full stage): the
+	# rule that asks no password is replaced by one that asks it.
+	checkpoint "with visudo, replace every sudo rule of dhtest's that asks no password, G8's among them, by one that asks it, dhtest ALL=(root) /opt/local/bin/port-tclsh, and stay at the terminal full.sh runs in: G9's check asks dhtest's password at its start and again at its put-back, and you'll be asked to kill its program from another terminal" || return 0
 	if sudo -n /opt/local/bin/port-tclsh /dev/null 2>/dev/null; then
 		row_result "not run" "sudo still runs /opt/local/bin/port-tclsh with no password, so nothing would be asked again"
 		return 0
@@ -35,10 +38,27 @@ act() {
 	local_active /opt/local >"$ROW_DIR/active.before"
 	G9_BRANCH=$(run_name g9-again)
 	dh_setup revbump "$(g9_port)" --new="$G9_BRANCH" --subject "rebuild to outlast sudo's five minutes in /opt/local" || return 0
+	rm -f "$ROW_DIR/check.done"
 	g9_kill &
 	local watcher=$!
 	dh check -b "$G9_BRANCH" --on local --fresh || :
+	# The watcher stops with the check: it waited its whole half hour
+	# after a check that refused without building (the rc3 full stage).
+	: >"$ROW_DIR/check.done"
 	wait "$watcher" 2>/dev/null || :
+}
+
+# g9_wait_build waits for the check to start building as root, up to half
+# an hour, and gives up as soon as the check has ended.
+g9_wait_build() {
+	local from=$1 waited=0
+	while [ "$waited" -lt 1800 ]; do
+		tail -c +"$((from + 1))" "$ROW_DIR/out.log" 2>/dev/null | grep -q 'building in /opt/local (as root)' && return 0
+		[ -f "$ROW_DIR/check.done" ] && return 1
+		sleep 5
+		waited=$((waited + 5))
+	done
+	return 1
 }
 
 # g9_kill asks for the guest program to be killed once its build has run
@@ -46,11 +66,16 @@ act() {
 g9_kill() {
 	local from dir pid
 	from=$(log_size "$ROW_DIR/out.log")
-	wait_for_line "$ROW_DIR/out.log" 'building in /opt/local \(as root\)' 1800 "$from" || return 0
+	g9_wait_build "$from" || return 0
 	local build_started deadline
 	build_started=$(date +%s)
 	deadline=$((build_started + 300))
-	sleep 240
+	local slept=0
+	while [ "$slept" -lt 240 ]; do
+		[ -f "$ROW_DIR/check.done" ] && return 0
+		sleep 5
+		slept=$((slept + 5))
+	done
 	said 'put /opt/local back as it was' "$ROW_DIR/out.log" && return 0
 	dir=$(ls -dt /var/tmp/dockhand-local-* 2>/dev/null | head -1)
 	pid=$(jq -r '.environment.pid // empty' "$dir/results.json" 2>/dev/null)
