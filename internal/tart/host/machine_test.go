@@ -196,7 +196,9 @@ esac
 			require.NoError(t, err)
 			require.Equal(t, run.process.Pid, group, "the run leads its own process group")
 			require.NotEqual(t, syscall.Getpgrp(), group)
-			require.NoError(t, run.Stop(t.Context(), 300*time.Millisecond))
+			// A killed group is reaped late on a loaded Mac: at 300ms, the
+			// SIGKILL case failed twice in make gate at a load of 100.
+			require.NoError(t, run.Stop(t.Context(), 2*time.Second))
 			select {
 			case <-run.Done():
 			default:
