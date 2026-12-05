@@ -23,7 +23,7 @@ type Selectors struct {
 // with the ports chosen.
 func (s *Selectors) Register(cmd *cobra.Command, what string) {
 	cmd.Flags().BoolVar(&s.Mine, "mine", false, what+" the ports whose maintainers line names you (config maintainer)")
-	cmd.Flags().StringSliceVar(&s.Maintainers, "maintainer", nil, what+" the ports a maintainer keeps, as the index names them: a GitHub login, an address, openmaintainer, or nomaintainer; repeat or comma-separate for any of several")
+	cmd.Flags().StringSliceVar(&s.Maintainers, "maintainer", nil, what+" the ports a maintainer keeps, as the index names them: a GitHub login (a bare name also matches its MacPorts handle), an address, openmaintainer, or nomaintainer; repeat or comma-separate for any of several")
 	cmd.Flags().StringSliceVar(&s.Categories, "category", nil, what+" the ports of a category, such as devel; repeat or comma-separate for any of several")
 	cmd.Flags().StringSliceVar(&s.NotMaintainers, "not-maintainer", nil, "leave out the ports a maintainer keeps, beside --maintainer, --category, or --mine")
 }

@@ -14,7 +14,9 @@ import (
 )
 
 // Filter matches exact metadata values: alternatives within a field, intersection
-// across fields. Maintainers accept MacPorts handles/emails and Repology handles,
+// across fields. Maintainers accept GitHub logins, MacPorts handles/emails and
+// Repology handles (a bare word names its GitHub login and its MacPorts handle,
+// macports.SelectedIdentities),
 // and the keywords openmaintainer and nomaintainer, which the index carries
 // as maintainers in their own right. NotMaintainers leaves out any port one of
 // its values maintains, whichever way the rest was selected, which is how
@@ -178,11 +180,12 @@ func (f Filter) matches(entry Entry) (bool, error) {
 		}
 		found := false
 		for _, wanted := range field.wanted {
+			names := []string{wanted}
 			if field.name == "maintainers" {
-				wanted = macports.MaintainerIdentity(wanted)
+				names = macports.SelectedIdentities(wanted)
 			}
 			for _, value := range values {
-				if strings.EqualFold(wanted, value) {
+				if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, value) }) {
 					found = true
 				}
 			}
@@ -198,7 +201,10 @@ func (f Filter) matches(entry Entry) (bool, error) {
 			return false, err
 		}
 		for _, excluded := range f.NotMaintainers {
-			if slices.ContainsFunc(identities, func(value string) bool { return strings.EqualFold(macports.MaintainerIdentity(excluded), value) }) {
+			names := macports.SelectedIdentities(excluded)
+			if slices.ContainsFunc(identities, func(value string) bool {
+				return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, value) })
+			}) {
 				return false, nil
 			}
 		}

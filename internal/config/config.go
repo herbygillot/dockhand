@@ -916,7 +916,10 @@ func parse(path, text string) (File, error) {
 
 // Maintainers are the spellings the maintainer line names you by, as the
 // port index's maintainers field carries them: @ada, example.org:ada. The
-// keywords openmaintainer and nomaintainer name no one.
+// keywords openmaintainer and nomaintainer name no one. A bare MacPorts
+// handle, ada, is given as its address, ada@macports.org, as the line
+// reads it: a selector reads a bare word as a GitHub login too (#386),
+// and your line names you, not whoever has that login.
 func (f File) Maintainers() []string {
 	maintainers, err := macports.ReadMaintainers(f.Maintainer)
 	if err != nil {
@@ -925,8 +928,12 @@ func (f File) Maintainers() []string {
 	var spellings []string
 	for _, maintainer := range maintainers {
 		for _, spelling := range maintainer {
-			if !macports.MaintainerKeyword(spelling) {
+			switch {
+			case macports.MaintainerKeyword(spelling):
+			case strings.ContainsAny(spelling, "@:"):
 				spellings = append(spellings, spelling)
+			default:
+				spellings = append(spellings, macports.MaintainerIdentity(spelling))
 			}
 		}
 	}

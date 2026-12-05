@@ -29,7 +29,9 @@ dockhand outdated --maintainer alice,bob \
 
 The first asks about unmaintained ports in devel. The second asks about ports
 maintained by alice or bob, in devel or sysutils, excluding ports whose
-maintainers include openmaintainer. `--mine` contributes your configured
+maintainers include openmaintainer. A bare name such as `alice` matches the
+GitHub login `@alice` and the MacPorts handle `alice@macports.org`; write
+`@alice` or an address to match only that one. `--mine` contributes your configured
 identities to the maintainer alternatives; it can be combined with categories
 and exclusions. `--not-maintainer` needs a positive selection beside it.
 Selection uses master's index as fetched, rather than whichever files happen to

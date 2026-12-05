@@ -65,6 +65,17 @@ func TestAMaintainerNamesWhomItsSpellingsDo(t *testing.T) {
 	require.Equal(t, []macports.Maintainer{herby, {"openmaintainer"}}, read, "it reads back as it was")
 }
 
+// A login typed to select ports names, when bare, both its MacPorts
+// handle and its GitHub login; written with its @, as an address, or as a
+// keyword, it names one identity, as a Portfile reads it (#386).
+func TestASelectedLoginNamesItsGitHubLoginAndItsHandle(t *testing.T) {
+	require.Equal(t, []string{"jamesog@macports.org", "@jamesog"}, macports.SelectedIdentities("JamesOG"))
+	require.Equal(t, []string{"@jamesog"}, macports.SelectedIdentities("@jamesog"))
+	require.Equal(t, []string{"@jamesog"}, macports.SelectedIdentities("jamesog@github"))
+	require.Equal(t, []string{"jamesog@netinertia.co.uk"}, macports.SelectedIdentities("netinertia.co.uk:jamesog"))
+	require.Equal(t, []string{"openmaintainer"}, macports.SelectedIdentities("OpenMaintainer"))
+}
+
 // checkedLines are maintainers lines as MacPorts writes them.
 var checkedLines = []string{
 	"{@ada example.org:ada} openmaintainer",

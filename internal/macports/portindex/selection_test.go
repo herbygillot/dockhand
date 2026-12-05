@@ -38,6 +38,13 @@ func TestMetadataSelection(t *testing.T) {
 		{"no maintainer in another", portindex.Filter{Maintainers: []string{"nomaintainer"}, Categories: []string{"devel"}}, nil},
 		{"alternatives", portindex.Filter{Categories: []string{"net", "sysutils"}}, []string{"alpha", "alpha-child", "beta", "gamma"}},
 		{"exact", portindex.Filter{Maintainers: []string{"@contrib"}}, nil},
+		// A bare login names its GitHub login and its MacPorts handle
+		// alike, as a person typing one means either (#386).
+		{"bare GitHub login", portindex.Filter{Maintainers: []string{"Contributor"}}, []string{"alpha", "alpha-child"}},
+		{"bare MacPorts handle", portindex.Filter{Maintainers: []string{"macporter"}}, []string{"beta"}},
+		{"bare login left out", portindex.Filter{All: true, NotMaintainers: []string{"contributor"}}, []string{"beta", "gamma"}},
+		{"a bare login is whole", portindex.Filter{Maintainers: []string{"contrib"}}, nil},
+		{"an address is one identity", portindex.Filter{Maintainers: []string{"example.org:contributor"}}, nil},
 		{"none", portindex.Filter{Categories: []string{"missing"}}, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -55,6 +62,41 @@ func TestMetadataSelection(t *testing.T) {
 	cancel()
 	_, err = index.Select(ctx, portindex.Filter{Categories: []string{"net"}})
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// A bare name typed to select ports takes in both the port its MacPorts
+// handle keeps and the port its GitHub login keeps, as inclusion and as
+// exclusion alike; written with its @, or as the handle's address, as
+// --mine gives a bare handle (config.File.Maintainers), it is one of them
+// (#386).
+func TestABareNameSelectsTheHandleAndTheLoginAlike(t *testing.T) {
+	t.Parallel()
+	index, err := portindex.Open(writeIndex(t, []indexRecord{
+		{"byhandle", "name byhandle portdir devel/byhandle maintainers ada categories devel"},
+		{"bylogin", "name bylogin portdir devel/bylogin maintainers @ada categories devel"},
+		{"other", "name other portdir devel/other maintainers @bo categories devel"},
+	}, nil))
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name   string
+		filter portindex.Filter
+		want   []string
+	}{
+		{"bare", portindex.Filter{Maintainers: []string{"ada"}}, []string{"byhandle", "bylogin"}},
+		{"bare left out", portindex.Filter{All: true, NotMaintainers: []string{"ada"}}, []string{"other"}},
+		{"login", portindex.Filter{Maintainers: []string{"@ada"}}, []string{"bylogin"}},
+		{"handle's address, as --mine gives it", portindex.Filter{Maintainers: []string{"ada@macports.org"}}, []string{"byhandle"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := index.Select(t.Context(), test.filter)
+			require.NoError(t, err)
+			var names []string
+			for _, entry := range result.Entries {
+				names = append(names, entry.Name)
+			}
+			require.Equal(t, test.want, names)
+		})
+	}
 }
 
 func TestSelectionExposesOmittedPortfilesAndSubports(t *testing.T) {

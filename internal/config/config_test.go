@@ -243,6 +243,11 @@ func TestMaintainersAreTheIdentitiesNamed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"@ada", "example.org:ada"}, f.Maintainers())
 	require.Empty(t, File{}.Maintainers())
+	// A bare MacPorts handle is its address, so --mine doesn't take in
+	// whoever has that GitHub login (#386).
+	f, err = parse("config.toml", "maintainer = \"{ada @ada}\"\n")
+	require.NoError(t, err)
+	require.Equal(t, []string{"ada@macports.org", "@ada"}, f.Maintainers())
 }
 
 func TestServeSettings(t *testing.T) {

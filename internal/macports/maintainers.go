@@ -69,6 +69,22 @@ func MaintainerIdentity(spelling string) string {
 	return spelling + "@macports.org"
 }
 
+// SelectedIdentities are whom a login typed to select ports names
+// (MaintainerIdentity), where a port's own maintainers line reads a bare
+// word one way and a person typing one means either: a bare word, with no
+// @ and no colon, names both its MacPorts handle, ada@macports.org, and
+// its GitHub login, @ada, since the flag's help asks for a GitHub login
+// and most ports name their maintainers by one (#386). A keyword, an
+// address, or a handle written with its @ names one identity, as a
+// Portfile reads it.
+func SelectedIdentities(login string) []string {
+	identity := MaintainerIdentity(login)
+	if strings.ContainsAny(login, "@:") || MaintainerKeyword(strings.ToLower(login)) {
+		return []string{identity}
+	}
+	return []string{identity, "@" + strings.ToLower(login)}
+}
+
 // Names reports whether one of the maintainer's spellings names whom
 // spelling does (MaintainerIdentity): {@ada example.org:ada} names @ada,
 // and ada@example.org too.
