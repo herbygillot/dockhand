@@ -22,9 +22,30 @@ import (
 // "Settling"). It reads, and writes nothing.
 func (e *Engine) settlingOf(ctx context.Context, worktree *git.Repository, edit model.Edit, settler Settler) (Settling, error) {
 	files := map[string]WorkingFile{}
-	var kept []string
+	var kept, paths []string
+	for _, file := range edit.Files {
+		paths = append(paths, file.Path)
+	}
+	// A file outside the worktree's sparse cone isn't checked out, and is
+	// read as its branch has it, not as removed: an update killed while it
+	// checked out a new branch's port directory left the Portfile out, and
+	// settling said to tidy it, which would have committed its deletion
+	// (#388's first finding). Its write brings it into the cone first.
+	outside, err := worktree.OutsideSparse(ctx, paths)
+	if err != nil {
+		return Settling{}, err
+	}
+	var head string
 	for _, file := range edit.Files {
 		state, err := worktree.WorkingFile(ctx, file.Path)
+		if err == nil && !state.Exists && slices.Contains(outside, file.Path) {
+			if head == "" {
+				if head, err = worktree.Resolve(ctx, "HEAD^{tree}"); err != nil {
+					return Settling{}, err
+				}
+			}
+			state, _, err = worktree.File(ctx, head, file.Path)
+		}
 		if errors.Is(err, git.ErrWorkingFile) {
 			// Something other than a file in the way is neither side.
 			files[file.Path] = WorkingFile{Present: true, Blob: "?"}
@@ -99,6 +120,9 @@ func (e *Engine) settleUnwritten(ctx context.Context, branch model.Branch, settl
 			}
 			progress.Report(ctx, "Finished recording %s, which an earlier run wrote", edit.Subject)
 		case SettleWrite:
+			if err := expandFor(ctx, worktree, decided.Files); err != nil {
+				return settled, err
+			}
 			if err := e.writeKept(ctx, worktree, edit, decided.Files); err != nil {
 				return settled, err
 			}

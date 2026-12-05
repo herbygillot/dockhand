@@ -9,6 +9,7 @@ import (
 	"github.com/herbygillot/dockhand/internal/progress"
 	"github.com/herbygillot/dockhand/internal/refusal"
 	"github.com/herbygillot/dockhand/internal/store"
+	"github.com/herbygillot/dockhand/internal/testsupport"
 	"github.com/stretchr/testify/require"
 )
 
@@ -107,6 +108,9 @@ func TestAnUnfinishedUpdateIsNeverCheckedOrSubmittedUnattended(t *testing.T) {
 	require.NoError(t, err)
 	worktree, err := e.worktree(t.Context(), branch)
 	require.NoError(t, err)
+	// The port's directory is checked out first, as update does before it
+	// records an edit (expandFor), so the edit's Before is the branch's.
+	testsupport.Git(t, branch.Worktree, "sparse-checkout", "add", "textproc/jq")
 	before, err := worktree.WorkingFile(t.Context(), "textproc/jq/Portfile")
 	require.NoError(t, err)
 	after, err := worktree.WriteBlob(t.Context(), []byte("name jq\nversion 1.8.1\n"))
@@ -134,6 +138,9 @@ func TestANamedVersionOverAnUnwrittenEdit(t *testing.T) {
 	require.NoError(t, err)
 	worktree, err := e.worktree(t.Context(), branch)
 	require.NoError(t, err)
+	// The port's directory is checked out first, as update does before it
+	// records an edit (expandFor), so the edit's Before is the branch's.
+	testsupport.Git(t, branch.Worktree, "sparse-checkout", "add", "textproc/jq")
 	before, err := worktree.WorkingFile(t.Context(), "textproc/jq/Portfile")
 	require.NoError(t, err)
 	after, err := worktree.WriteBlob(t.Context(), []byte("name jq\nversion 1.8.0\n"))
@@ -177,3 +184,41 @@ func TestASettlementsUncertainRecordIsReadBack(t *testing.T) {
 
 // gateErr is UnfinishedGate's error alone.
 func gateErr(_ bool, err error) error { return err }
+
+// An unwritten edit whose port directory was never checked out, as an
+// update killed while it checked it out leaves it, reads its file as the
+// branch has it, not as removed: the owner writes it, after bringing the
+// directory into the cone, and a plan and another command say it's
+// unwritten, never changed (#388's first finding).
+func TestAnUnwrittenEditOutsideTheConeIsWrittenNotTidied(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	e, _ := f.withPreparer(t)
+	branch, err := e.Start(t.Context(), StartRequest{Name: "jq-update"})
+	require.NoError(t, err)
+	worktree, err := e.worktree(t.Context(), branch)
+	require.NoError(t, err)
+	head, err := worktree.Resolve(t.Context(), "HEAD^{tree}")
+	require.NoError(t, err)
+	before, _, err := worktree.File(t.Context(), head, "textproc/jq/Portfile")
+	require.NoError(t, err)
+	require.True(t, before.Exists)
+	missing, err := worktree.WorkingFile(t.Context(), "textproc/jq/Portfile")
+	require.NoError(t, err)
+	require.False(t, missing.Exists, "the port's directory isn't checked out")
+	after, err := worktree.WriteBlob(t.Context(), []byte("name jq\nversion 1.8.0\n"))
+	require.NoError(t, err)
+	edit := model.Edit{ID: "ed_cone", Branch: branch.ID, Kind: model.EditUpdate, Port: "jq", Directory: "textproc/jq", Subject: "jq: update to 1.8.0", At: e.now(),
+		Files: []model.EditedFile{{Path: "textproc/jq/Portfile", Before: model.ObjectID(before.Blob), After: model.ObjectID(after), BeforeMode: "100644", AfterMode: "100644"}}}
+	require.NoError(t, e.Store.Update(t.Context(), e.Repository, func(tx store.Tx) error { return tx.AddUnwritten(edit) }))
+	other, err := e.settlingOf(t.Context(), worktree, edit, SettlerOther)
+	require.NoError(t, err)
+	require.Equal(t, SettleGoOn, other.Action, "nothing reads as changed")
+	settled, err := e.settleUnwritten(t.Context(), branch, SettlerFor(SettlerOwner))
+	require.NoError(t, err)
+	require.Len(t, settled, 1)
+	require.Equal(t, SettleWrite, settled[0].Settling.Action)
+	written, err := worktree.WorkingFile(t.Context(), "textproc/jq/Portfile")
+	require.NoError(t, err)
+	require.Equal(t, after, written.Blob, "written from the kept blob, its directory checked out")
+}
