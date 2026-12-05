@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -50,7 +52,7 @@ func (e *Engine) keepTarget(ctx context.Context, branch model.Branch, origin, po
 		current.Request = request
 		return store.Recorded(ctx, e.Store, e.Repository, func(tx store.Tx) error {
 			return tx.SetRequest(current.ID, request)
-		}, branchRecorded(current.ID))
+		}, requestRecorded(current.ID, request))
 	})
 }
 
@@ -192,7 +194,7 @@ func (e *Engine) keepRequest(ctx context.Context, branch model.Branch, asking As
 				}
 			}
 			return tx.SetRequest(current.ID, &request)
-		}, branchRecorded(current.ID))
+		}, branchRequestRecorded(current.ID, &request, func(b model.Branch) bool { return b.Title == kept.Title && b.Note == kept.Note }))
 	})
 	return resolved, kept, err
 }
@@ -309,7 +311,7 @@ func (e *Engine) TestedToBind(ctx context.Context, branch model.Branch, givenNow
 		request.Publish.TestedBinaries, request.Publish.TestedVariants = model.Flag[bool]{}, model.Flag[bool]{}
 		return store.Recorded(ctx, e.Store, e.Repository, func(tx store.Tx) error {
 			return tx.SetRequest(current.ID, &request)
-		}, branchRecorded(current.ID))
+		}, requestRecorded(current.ID, &request))
 	})
 	return tested, said, err
 }
@@ -397,7 +399,7 @@ func (e *Engine) concludeSideActions(ctx context.Context, request UpdateRequest,
 				}
 			}
 			return tx.SetRequest(locked.ID, &request)
-		}, branchRecorded(locked.ID))
+		}, requestRecorded(locked.ID, &request))
 	})
 }
 
@@ -417,7 +419,7 @@ func (e *Engine) concludeOnRequest(ctx context.Context, branch model.Branch, out
 		request.Outcomes = append(request.Outcomes, outcome)
 		return store.Recorded(ctx, e.Store, e.Repository, func(tx store.Tx) error {
 			return tx.SetRequest(current.ID, &request)
-		}, branchRecorded(current.ID))
+		}, requestRecorded(current.ID, &request))
 	})
 }
 
@@ -442,4 +444,41 @@ func refusedFor(request model.ChangeRequest, port string) string {
 		}
 	}
 	return ""
+}
+
+// requestRecorded witnesses a request's save: the branch's request read
+// back as the one written. The branch alone is no witness, since a write
+// whose outcome is unknown and that didn't land leaves the branch there
+// and its request as it was, and the ask would go unkept (#388's third
+// finding). Both sides are compared as JSON after one round trip, so what
+// JSON can't carry exactly reads the same on each.
+func requestRecorded(id model.BranchID, request *model.ChangeRequest) func(store.Reader) bool {
+	return branchRequestRecorded(id, request, nil)
+}
+
+// branchRequestRecorded is requestRecorded, and also, where also is given,
+// what else the write saved of the branch, as its title and note.
+func branchRequestRecorded(id model.BranchID, request *model.ChangeRequest, also func(model.Branch) bool) func(store.Reader) bool {
+	want, err := roundTripped(request)
+	return func(r store.Reader) bool {
+		branch, readErr := r.Branch(id)
+		if err != nil || readErr != nil || also != nil && !also(branch) {
+			return false
+		}
+		got, err := roundTripped(branch.Request)
+		return err == nil && bytes.Equal(got, want)
+	}
+}
+
+// roundTripped is a request's JSON after it has been through JSON once.
+func roundTripped(request *model.ChangeRequest) ([]byte, error) {
+	data, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	var again *model.ChangeRequest
+	if err := json.Unmarshal(data, &again); err != nil {
+		return nil, err
+	}
+	return json.Marshal(again)
 }

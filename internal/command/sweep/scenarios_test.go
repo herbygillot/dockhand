@@ -205,9 +205,6 @@ func scenarios() []scenario {
 				"forge.RequestReviewers": {Query: `SELECT publication FROM branches WHERE publication <> '' LIMIT 1`, Holds: `"Sent":"may-have-been-sent"`,
 					Why: "a reviewer is marked as maybe sent before the request goes"},
 			},
-			known: map[string]string{
-				"store.update@engine.(*Engine).rewritePublication#2/not-landed-unknown": "#191: the mark's write didn't land and said so, and the ask went anyway",
-			},
 		},
 		// #194's agreement case: the edit is recorded before its files, so
 		// a record lost at either step leaves what the next command
@@ -225,6 +222,15 @@ func scenarios() []scenario {
 				"store.update@engine.(*Engine).renameWithIntent#1/fail": "#194 2b: the intent didn't save; the branch keeps its name this time",
 				"git branch@engine.(*Engine).renameWithIntent#1/fail":   "#194 2b: Git's rename failed after the intent; the next command renames and saves it",
 				"store.update@engine.(*Engine).saveRenamed#1/fail":      "#194 2b: the save failed after Git's rename; the next command saves it",
+				// A stop, or a write whose outcome is unknown, is the same
+				// design under the full sweep: the branch keeps its name this
+				// time, or the name is saved, and the rename's line in the
+				// timeline is the recovery's, worded as finishing it.
+				"store.update@engine.(*Engine).renameWithIntent#1/dead":               "#388: a stop before the intent saved; the branch keeps its name this time",
+				"store.update@engine.(*Engine).renameWithIntent#1/not-landed-unknown": "#388: the intent didn't land; the branch keeps its name this time",
+				"git branch@engine.(*Engine).renameWithIntent#1/dead":                 "#388: a stop at Git's rename; the next command finishes it, its line reworded",
+				"store.update@engine.(*Engine).saveRenamed#1/dead":                    "#388: a stop at the save after Git's rename; the next command saves it, its line reworded",
+				"store.update@engine.(*Engine).saveRenamed#1/not-landed-unknown":      "#388: the save didn't land after Git's rename; the next command saves it, its line reworded",
 			}},
 		{name: "tidy", arrange: edited, steps: [][]string{{"tidy", "-b", "jq-update", "-y"}}},
 		{name: "undo", arrange: tidied, steps: [][]string{{"undo", "-b", "jq-update"}}},
