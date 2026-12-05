@@ -285,7 +285,10 @@ configuration file's path; it does not embed the file's contents. Environment
 tokens are omitted from its readable plist, so arrange the saved GitHub login
 with `dockhand setup github` instead of assuming a shell's token follows it.
 Notifications can be disabled with `--no-notify` for a run or
-`serve.notify = false` in the file.
+`serve.notify = false` in the file. When macOS refuses a notification, serve's
+log says so once, with the error, and says nothing more until one is posted
+again. A notification macOS accepts and then hides, as under Focus, isn't
+logged.
 
 Ctrl-C stops a foreground serve. Killing an installed agent is temporary because
 launchd restarts it. To remove the continuing service:

@@ -156,7 +156,7 @@ func serveOptions(h *host.Host, e *engine.Engine, file config.File, out io.Write
 		Now:             h.Now,
 	}
 	if notify {
-		options.Notify = func(title, text string) { _ = h.Notify(title, text) }
+		options.Notify = (&notifier{post: h.Notify, out: out}).Notify
 	}
 	if heap != "" {
 		options.Settled = func() {
