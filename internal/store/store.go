@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/herbygillot/dockhand/internal/model"
+	"github.com/herbygillot/dockhand/internal/prose"
 	"github.com/herbygillot/dockhand/internal/refusal"
 )
 
@@ -466,25 +467,65 @@ func (e *LiveUnderMigrationError) Error() string {
 // databases and branches"). Nothing overrides it.
 type QuietUnderMigrationError struct {
 	From, To int
-	// PIDs are the processes to stop; Unreadable why the list couldn't
-	// be read.
-	PIDs       []int
+	// Processes are the processes to wait for; Unreadable why the list
+	// couldn't be read.
+	Processes  []QuietProcess
 	Unreadable error
+}
+
+// QuietProcess is another dockhand process a migration waits on: its PID,
+// and, for one dockhand started itself, as the daily cleanup, the work it
+// does, which ends by itself; empty for a command a person started, which
+// they can judge whether to stop.
+type QuietProcess struct {
+	PID        int
+	Background string
 }
 
 func (e *QuietUnderMigrationError) Error() string {
 	if e.Unreadable != nil {
 		return fmt.Sprintf("migrating this database to schema %d waits until no other dockhand runs on this Mac, and this Mac's process list can't be read here (%v); run the command where it can be, outside a sandbox. Nothing was migrated", e.To, e.Unreadable)
 	}
-	var kills []string
-	for _, pid := range e.PIDs {
-		kills = append(kills, fmt.Sprintf("kill %d", pid))
+	var kills, own []string
+	for _, process := range e.Processes {
+		if process.Background != "" {
+			own = append(own, fmt.Sprintf("%s (%d)", process.Background, process.PID))
+			continue
+		}
+		kills = append(kills, fmt.Sprintf("kill %d", process.PID))
 	}
 	processes := "another dockhand process is"
-	if len(e.PIDs) != 1 {
-		processes = fmt.Sprintf("%d other dockhand processes are", len(e.PIDs))
+	if len(e.Processes) != 1 {
+		processes = fmt.Sprintf("%d other dockhand processes are", len(e.Processes))
 	}
-	return fmt.Sprintf("%s running on this Mac, and migrating this database from schema %d to %d waits until none is: stop each (%s), then run the command again. Nothing was migrated", processes, e.From, e.To, strings.Join(kills, "; "))
+	waits := fmt.Sprintf("%s running on this Mac, and migrating this database from schema %d to %d waits until none is", processes, e.From, e.To)
+	// dockhand's own background work isn't the person's to kill: it ends
+	// by itself, and the command can be run again then (#371).
+	ownWords := ""
+	if len(own) > 0 {
+		verb := "is dockhand's own work, which ends by itself"
+		if len(own) > 1 {
+			verb = "are dockhand's own work, which end by themselves"
+		}
+		ownWords = prose.And(own) + " " + verb
+	}
+	switch {
+	case len(kills) == 0 && len(own) == 1:
+		return fmt.Sprintf("%s: %s; run the command again once it has ended. Nothing was migrated", waits, ownWords)
+	case len(kills) == 0:
+		return fmt.Sprintf("%s: %s; run the command again once they have ended. Nothing was migrated", waits, ownWords)
+	case len(own) == 0:
+		return fmt.Sprintf("%s: stop each (%s), then run the command again. Nothing was migrated", waits, strings.Join(kills, "; "))
+	}
+	others := "the others"
+	if len(kills) == 1 {
+		others = "the other"
+	}
+	ended := "it has ended"
+	if len(own) > 1 {
+		ended = "they have ended"
+	}
+	return fmt.Sprintf("%s: %s; stop %s (%s), then run the command again once %s too. Nothing was migrated", waits, ownWords, others, strings.Join(kills, "; "), ended)
 }
 
 // A LiveProcess is a dockhand process working on a database whose

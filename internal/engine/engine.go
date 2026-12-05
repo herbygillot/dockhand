@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -85,7 +86,7 @@ type Options struct {
 	// migration that waits for quiet waits on; this Mac's own, by name
 	// (otherDockhands), where nil. A test's own world counts none, so it
 	// doesn't read the person's running dockhands as its own.
-	OtherDockhands func() ([]int, error)
+	OtherDockhands func() ([]store.QuietProcess, error)
 	// Database is the store's path.
 	Database string
 	// Worktrees is the directory managed worktrees live in; when empty,
@@ -575,19 +576,39 @@ func (e *Engine) TrackedElsewhere(ctx context.Context, number int) error {
 	return nil
 }
 
-// otherDockhands are the PIDs of the other processes on this Mac running a
-// program named dockhand, which the publication record's migration waits
-// on (store.QuietUnderMigrationError).
-func otherDockhands() ([]int, error) {
+// otherDockhands are the other processes on this Mac running a program
+// named dockhand, which the publication record's migration waits on
+// (store.QuietUnderMigrationError), each with the background work it is
+// where dockhand started it itself (BackgroundWork).
+func otherDockhands() ([]store.QuietProcess, error) {
 	named, err := procid.Named("dockhand")
 	if err != nil {
 		return nil, err
 	}
-	var pids []int
+	var processes []store.QuietProcess
 	for _, process := range named {
-		pids = append(pids, process.PID)
+		// One whose arguments can't be read is the person's to judge.
+		args, _ := procid.Arguments(process.PID)
+		processes = append(processes, store.QuietProcess{PID: process.PID, Background: BackgroundWork(args)})
 	}
-	return pids, nil
+	return processes, nil
+}
+
+// BackgroundWork names the work a dockhand process does that dockhand
+// started itself, from its arguments, the program first: the daily
+// cleanup, clean --automatic, and the drain a command starts, serve
+// --drain, both of which end by themselves (command/host's startCleanup
+// and startDrain). Empty for any other command, which a person started.
+func BackgroundWork(args []string) string {
+	// The launchers' own shape, flags in their order, so a person's serve
+	// --drain --drain=false, which keeps serving, isn't read as one.
+	switch {
+	case len(args) >= 3 && args[1] == "clean" && args[2] == "--automatic":
+		return "dockhand's daily cleanup"
+	case len(args) >= 4 && args[1] == "serve" && args[2] == "--drain" && args[3] == "--no-notify" && !slices.ContainsFunc(args[4:], func(arg string) bool { return strings.HasPrefix(arg, "--drain=") }):
+		return "dockhand's run of the queue"
+	}
+	return ""
 }
 
 // storeOptions are what the store opens with: the person's answers to a

@@ -2092,11 +2092,19 @@ func TestTheQuietMigrationWaitsForQuiet(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name  string
-		quiet func() ([]int, error)
+		quiet func() ([]store.QuietProcess, error)
 		words string
 	}{
-		{"two running", func() ([]int, error) { return []int{101, 202}, nil }, "2 other dockhand processes are running on this Mac, and migrating this database from schema 65 to"},
-		{"unreadable", func() ([]int, error) { return nil, errors.New("operation not permitted") }, "this Mac's process list can't be read here (operation not permitted)"},
+		{"two running", func() ([]store.QuietProcess, error) { return []store.QuietProcess{{PID: 101}, {PID: 202}}, nil }, "2 other dockhand processes are running on this Mac, and migrating this database from schema 65 to"},
+		// dockhand's own cleanup is said for what it is, and never to be
+		// killed: it ends by itself (#371).
+		{"cleanup", func() ([]store.QuietProcess, error) {
+			return []store.QuietProcess{{PID: 303, Background: "dockhand's daily cleanup"}}, nil
+		}, "another dockhand process is running on this Mac, and migrating this database from schema 65 to"},
+		{"cleanup and another", func() ([]store.QuietProcess, error) {
+			return []store.QuietProcess{{PID: 303, Background: "dockhand's daily cleanup"}, {PID: 101}}, nil
+		}, "2 other dockhand processes are running on this Mac"},
+		{"unreadable", func() ([]store.QuietProcess, error) { return nil, errors.New("operation not permitted") }, "this Mac's process list can't be read here (operation not permitted)"},
 	} {
 		path := schemaAt(t, quietSchema-1, schema23Records)
 		_, err := Open(t.Context(), path, Options{Quiet: c.quiet})
@@ -2104,8 +2112,15 @@ func TestTheQuietMigrationWaitsForQuiet(t *testing.T) {
 		require.ErrorAs(t, err, &refused, c.name)
 		require.ErrorContains(t, err, c.words, c.name)
 		require.ErrorContains(t, err, "Nothing was migrated", c.name)
-		if c.name == "two running" {
+		switch c.name {
+		case "two running":
 			require.ErrorContains(t, err, "stop each (kill 101; kill 202)")
+		case "cleanup":
+			require.ErrorContains(t, err, "waits until none is: dockhand's daily cleanup (303) is dockhand's own work, which ends by itself; run the command again once it has ended")
+			require.NotContains(t, err.Error(), "kill")
+		case "cleanup and another":
+			require.ErrorContains(t, err, "dockhand's daily cleanup (303) is dockhand's own work, which ends by itself; stop the other (kill 101), then run the command again once it has ended too")
+			require.NotContains(t, err.Error(), "kill 303")
 		}
 		db, err := sql.Open("sqlite", path)
 		require.NoError(t, err)
@@ -2115,7 +2130,7 @@ func TestTheQuietMigrationWaitsForQuiet(t *testing.T) {
 		require.Equal(t, quietSchema-1, version, "%s: nothing migrated", c.name)
 	}
 	asked := false
-	quiet := func() ([]int, error) { asked = true; return nil, nil }
+	quiet := func() ([]store.QuietProcess, error) { asked = true; return nil, nil }
 	s, err := Open(t.Context(), schemaAt(t, quietSchema-1, schema23Records), Options{Quiet: quiet})
 	require.NoError(t, err)
 	require.NoError(t, s.Close())

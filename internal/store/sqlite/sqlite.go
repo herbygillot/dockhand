@@ -98,7 +98,7 @@ type Options struct {
 	// publication record's schema waits until there are none
 	// (store.QuietUnderMigrationError). Nil checks nothing, as a test's
 	// store does.
-	Quiet func() ([]int, error)
+	Quiet func() ([]store.QuietProcess, error)
 }
 
 // quietSchema is the latest schema whose migration waits for quiet, so a
@@ -735,12 +735,12 @@ func (s *Store) prepareSchema(ctx context.Context) error {
 			// reading can't open the database until the migration has
 			// committed, and then refuses its newer schema.
 			if version < quietSchema && schemaVersion >= quietSchema && s.options.Quiet != nil {
-				pids, err := s.options.Quiet()
+				processes, err := s.options.Quiet()
 				switch {
 				case err != nil:
 					return &store.QuietUnderMigrationError{From: version, To: schemaVersion, Unreadable: err}
-				case len(pids) > 0:
-					return &store.QuietUnderMigrationError{From: version, To: schemaVersion, PIDs: pids}
+				case len(processes) > 0:
+					return &store.QuietUnderMigrationError{From: version, To: schemaVersion, Processes: processes}
 				}
 			}
 			if !s.options.MigrateUnderLive {

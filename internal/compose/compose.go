@@ -241,7 +241,7 @@ type Dependencies struct {
 	Heartbeat time.Duration
 	// OtherDockhands stands in for this Mac's other dockhand processes,
 	// which a migration waits on (engine.Options.OtherDockhands).
-	OtherDockhands func() ([]int, error)
+	OtherDockhands func() ([]store.QuietProcess, error)
 }
 
 // LookupNamed is Lookup with the programs Settings resolved as named ahead

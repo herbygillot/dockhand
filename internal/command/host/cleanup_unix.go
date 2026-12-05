@@ -15,10 +15,15 @@ import (
 // database, in a session of its own, writing to cleanup.log beside the
 // database; the command that starts it exits without waiting.
 func startCleanup(options engine.Options) error {
-	args := []string{"clean", "--automatic", "--db", options.Database, "--tree", options.Tree}
-	args = append(args, options.ToolArgs()...)
-	_, err := startDetached(options, args, "cleanup.log")
+	_, err := startDetached(options, cleanupArgs(options), "cleanup.log")
 	return err
+}
+
+// cleanupArgs are the daily cleanup's arguments, which a migration's
+// refusal reads as dockhand's own work (engine.BackgroundWork).
+func cleanupArgs(options engine.Options) []string {
+	args := []string{"clean", "--automatic", "--db", options.Database, "--tree", options.Tree}
+	return append(args, options.ToolArgs()...)
 }
 
 // startDrain starts dockhand serve --drain on the same checkout and
@@ -27,9 +32,14 @@ func startCleanup(options engine.Options) error {
 // returns its process's ID, and the command that starts it exits without
 // waiting.
 func startDrain(options engine.Options) (int, error) {
+	return startDetached(options, drainArgs(options), "drain.log")
+}
+
+// drainArgs are the drain's arguments, which a migration's refusal reads
+// as dockhand's own work (engine.BackgroundWork).
+func drainArgs(options engine.Options) []string {
 	args := []string{"serve", "--drain", "--no-notify", "--db", options.Database, "--tree", options.Tree}
-	args = append(args, options.ToolArgs()...)
-	return startDetached(options, args, "drain.log")
+	return append(args, options.ToolArgs()...)
 }
 
 // startDetached launches dockhand in a new session, logging beside its database.

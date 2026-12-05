@@ -21,6 +21,7 @@ import (
 	"github.com/herbygillot/dockhand/internal/macports"
 	"github.com/herbygillot/dockhand/internal/macports/treequery"
 	"github.com/herbygillot/dockhand/internal/model"
+	"github.com/herbygillot/dockhand/internal/store"
 	"github.com/herbygillot/dockhand/internal/subprocess"
 	"github.com/herbygillot/dockhand/internal/term"
 )
@@ -49,7 +50,7 @@ func standingOf(t testing.TB) *standing {
 	}
 	// The person's own dockhands running on this Mac aren't the test's: a
 	// migration that waits for quiet counts none (#129's gate met two).
-	made := &standing{Deps: compose.Dependencies{GitHubCLI: SignedIn{}, OtherDockhands: func() ([]int, error) { return nil, nil }}, Host: testHost(), Env: map[string]string{}}
+	made := &standing{Deps: compose.Dependencies{GitHubCLI: SignedIn{}, OtherDockhands: func() ([]store.QuietProcess, error) { return nil, nil }}, Host: testHost(), Env: map[string]string{}}
 	if parent, ok := parentStanding(t.Name()); ok {
 		mac := *parent.Host
 		made = &standing{Deps: parent.Deps, Host: &mac, Env: maps.Clone(parent.Env), Dir: parent.Dir}

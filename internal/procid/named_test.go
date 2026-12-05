@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,4 +90,48 @@ func TestAProgramThatEndedIsntListed(t *testing.T) {
 func isZombie(pid int) bool {
 	state, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 	return err == nil && strings.HasPrefix(strings.TrimSpace(string(state)), "Z")
+}
+
+// A child that hasn't yet exec'd its own program carries its parent's
+// name, and isn't listed: a shell's subshell, forked and waiting on a
+// read, beside the shell itself, which is. A dockhand's git between fork
+// and exec was named in a migration's refusal (#371).
+func TestAChildNotYetExecdIsntListed(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		// A copy of the system's shell is killed for its signature here;
+		// the flag the kernel sets at exec is tested as read
+		// (TestOnlyAProcessThatExecdRuns).
+		t.Skip("a copied system shell doesn't run on macOS")
+	}
+	shell := filepath.Join(t.TempDir(), "procidfork")
+	data, err := os.ReadFile("/bin/bash")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(shell, data, 0o755))
+	command := exec.Command(shell, "-c", "( read line ); true")
+	stdin, err := command.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, command.Start())
+	t.Cleanup(func() { _ = stdin.Close(); _ = command.Wait() })
+
+	// ps sees both, the shell and its forked subshell, by name.
+	require.Eventually(t, func() bool {
+		out, err := exec.Command("pgrep", "-x", "procidfork").Output()
+		return err == nil && len(strings.Fields(string(out))) == 2
+	}, 10*time.Second, 50*time.Millisecond)
+	found, err := Named("procidfork")
+	require.NoError(t, err)
+	start, err := Start(command.Process.Pid)
+	require.NoError(t, err)
+	require.Equal(t, []Process{{PID: command.Process.Pid, Start: start}}, found, "only the shell, which exec'd")
+}
+
+// A process's arguments are read as it was started with them.
+func TestAProcessesArgumentsAreRead(t *testing.T) {
+	command := exec.Command("/bin/sleep", "30")
+	require.NoError(t, command.Start())
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	require.Eventually(t, func() bool {
+		args, err := Arguments(command.Process.Pid)
+		return err == nil && slices.Equal(args, []string{"/bin/sleep", "30"})
+	}, 10*time.Second, 50*time.Millisecond)
 }

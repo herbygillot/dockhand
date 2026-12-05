@@ -246,9 +246,11 @@ frees it that way. Each pass first accounts for serve's own unfinished
 submissions, then opens anything new. Serve never finishes a person's submission,
 and never writes to a pull request it found rather than opened. The upgrade to
 the version that keeps these rows is refused while any other dockhand runs on
-the Mac, and where the Mac's process list can't be read; on the day of the
-upgrade serve opens nothing, since that day's earlier openings were counted
-another way.
+the Mac, and where the Mac's process list can't be read. The refusal names
+each process: dockhand's own daily cleanup or run of the queue ends by itself,
+so run the command again once it has, and a command you started is yours to
+stop. On the day of the upgrade serve opens nothing, since that day's earlier
+openings were counted another way.
 
 The daily look runs at the configured local time, or after that time when serve
 next has the opportunity, beside serve's loop, so a check that ends while it
