@@ -36,7 +36,17 @@ act() {
 	allow_change "*"
 	dh setup || :
 	dh serve --install || return 0
-	checkpoint "leave serve running overnight, past the token's 8-hour expiry and serve.outdated_at; note whether notifications arrived in $ROW_DIR/notes" || return 0
+	# A check queued to serve gives the night something to notify: with no
+	# check or pull request changing in the window, and the daily look
+	# saying only what's new, none could show (rc4's full stage).
+	local queued="no check was queued for serve to notify about (ACCEPT_GO_PORT is unset), so only the daily look's notice, where it finds something new, can arrive"
+	if [ -n "${ACCEPT_GO_PORT:-}" ]; then
+		B7_BRANCH=$(run_name b7-notify)
+		dh_setup revbump "$ACCEPT_GO_PORT" --new="$B7_BRANCH" --subject "rebuild for serve's overnight notification" || return 0
+		dh check -b "$B7_BRANCH" -d --fresh </dev/null || :
+		queued="serve should notify when $B7_BRANCH's check ends"
+	fi
+	checkpoint "leave serve running overnight, past the token's 8-hour expiry and serve.outdated_at; $queued; note whether notifications arrived in $ROW_DIR/notes" || return 0
 	dh setup || :
 	dh status || :
 	# serve has no --json; dh_json made rc4 refuse the uninstall (the rc4
