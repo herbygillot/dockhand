@@ -166,8 +166,9 @@ jobs:
     # The suite takes about 20 minutes here, and Prepare's update builds
     # a PortIndex of the whole tree, about 20 more: 40 cancelled one run
     # in its last minute (3316ae31), and another finished 45 seconds short.
-    # By v0.9.0 the suite alone ran past 60 in make test.
-    timeout-minutes: 90
+    # By v0.9.0 the suite alone ran past 60 in make test, the engine's
+    # package past make test's 40 by itself (#389).
+    timeout-minutes: 120
 
     steps:
       - name: Check out repository
@@ -183,7 +184,7 @@ jobs:
         run: .github/scripts/macports.sh
 
       - name: Test
-        run: make test
+        run: make test TEST_TIMEOUT=80m
 
       - name: Build
         run: make build
