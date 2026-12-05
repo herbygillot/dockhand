@@ -96,7 +96,9 @@ Choose a build environment before the first real change:
 
 - **Tart on Apple silicon:** install Tart 2.41.1 or newer if needed, then run
   `dockhand setup tart`. An older Tart is refused, at setup and before a
-  check starts a VM, with how to upgrade it. This prepares an image of this Mac's release. The
+  check starts a VM, with how to upgrade it; `dockhand setup` says so in its
+  Tart line, naming the Tart it found, as an older one earlier on `PATH`
+  is the usual cause. This prepares an image of this Mac's release. The
   default `minmax` build profile uses Tart guests, this Mac's release alone
   until `dockhand setup tart <release>` adds others; it does not install the
   port into your everyday prefix. The first time, macOS asks whether your

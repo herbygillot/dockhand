@@ -85,7 +85,8 @@ func offerSetup(ctx context.Context, s *settings.Settings, e *engine.Engine, str
 	}
 	if images := imagesOf(ctx, s); images != nil {
 		makeImage := false
-		if status, err := images.Status(ctx); err == nil && !status.HasHostImage() {
+		// An old Tart is said in its line; setup tart would refuse it.
+		if status, err := images.Status(ctx); err == nil && status.TooOld == nil && !status.HasHostImage() {
 			question := fmt.Sprintf("? Create a Tart image for this Mac’s macOS version? This downloads macOS and uses up to %s of disk space. [y/N] ", tart.SetupDisk)
 			if status.HostRestorable() {
 				// Its golden copy is kept: setup tart restores it, in

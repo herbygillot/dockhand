@@ -202,6 +202,9 @@ func tartReadiness(ctx context.Context, s *settings.Settings) []string {
 	if err != nil {
 		return []string{"! " + err.Error()}
 	}
+	if status.TooOld != nil {
+		return []string{"! " + status.TooOld.Error()}
+	}
 	var mac string
 	if status.Host.Product != "" {
 		mac = fmt.Sprintf("macOS %s", status.Host.Product)
@@ -360,7 +363,12 @@ func missingSteps(ctx context.Context, s *settings.Settings) []string {
 	var steps []string
 	if s.Host.TartSupported() {
 		if images := imagesOf(ctx, s); images != nil {
-			if status, err := images.Status(ctx); err == nil && (status.Readiness() == tart.NoImage || status.Readiness() == tart.XcodeOnly) {
+			status, err := images.Status(ctx)
+			switch {
+			case err != nil:
+			case status.TooOld != nil:
+				steps = append(steps, "sudo port upgrade tart")
+			case status.Readiness() == tart.NoImage || status.Readiness() == tart.XcodeOnly:
 				steps = append(steps, "dockhand setup tart")
 			}
 		}

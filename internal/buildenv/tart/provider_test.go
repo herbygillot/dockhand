@@ -61,12 +61,13 @@ type fakeMac struct {
 	// onStop, where set, runs as Tart is asked to stop a VM, before it
 	// answers.
 	onStop func(vm string)
-	// stopErr and deleteErr are how Tart answers a stop or a delete.
-	stopErr, deleteErr error
-	running            []int // counts Running reports, one per call, the last repeating
-	events             []string
-	guest              *fakeGuest
-	run                *fakeRun
+	// stopErr and deleteErr are how Tart answers a stop or a delete;
+	// versionErr and listErr a version or a listing.
+	stopErr, deleteErr, versionErr, listErr error
+	running                                 []int // counts Running reports, one per call, the last repeating
+	events                                  []string
+	guest                                   *fakeGuest
+	run                                     *fakeRun
 	// version is Tart's; 2.41.1 when empty.
 	version string
 	// processes are the VMs' processes running, as VirtualMachines says.
@@ -92,6 +93,9 @@ func (m *fakeMac) Released(_ context.Context, pids []int, _ time.Duration) {
 }
 
 func (m *fakeMac) Version(context.Context) (string, error) {
+	if m.versionErr != nil {
+		return "", m.versionErr
+	}
 	if m.version == "" {
 		return "2.41.1", nil
 	}
@@ -101,6 +105,9 @@ func (m *fakeMac) Version(context.Context) (string, error) {
 func (m *fakeMac) Images(context.Context) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
 	return slices.Clone(m.images), nil
 }
 func (m *fakeMac) Details(context.Context) ([]tartvm.Image, error) {

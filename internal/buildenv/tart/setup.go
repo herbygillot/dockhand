@@ -36,6 +36,11 @@ type Status struct {
 	// MacPorts are the MacPorts each image was made with, as its record
 	// says, by its name; an image with no record has none.
 	MacPorts map[string]string
+	// TooOld is the Tart found refused as a check refuses it, older than
+	// tart.Minimum, naming where it was found, since a second Tart ahead
+	// on PATH is the usual cause; nil where it's new enough. Setup said
+	// "ready" for a Tart every check then refused (#372).
+	TooOld error
 }
 
 // CheckImage is whether a release's checks build in its Xcode image,
@@ -130,12 +135,23 @@ func (p *Provider) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	images, err := m.Images(ctx)
-	if err != nil {
-		return Status{}, fmt.Errorf("listing dockhand's Tart images: %w", err)
-	}
 	var status Status
 	runtime, resolveErr := p.Tart.Resolve()
+	// The version first, as a check asks it: an old Tart's listing can
+	// fail while an ASIF VM runs, and the refusal still says why. One whose
+	// version can't be read is left to the check, which refuses it there.
+	if version, err := m.Version(ctx); err == nil {
+		if status.TooOld = tartvm.TooOld(version); status.TooOld != nil && resolveErr == nil && runtime.Executable != "" {
+			status.TooOld = fmt.Errorf("%w. The Tart found is %s", status.TooOld, runtime.Executable)
+		}
+	}
+	images, err := m.Images(ctx)
+	if err != nil {
+		if status.TooOld != nil {
+			return status, nil
+		}
+		return Status{}, fmt.Errorf("listing dockhand's Tart images: %w", err)
+	}
 	behind := func(release macos.Release, name string, xcode bool) {
 		if resolveErr != nil {
 			return

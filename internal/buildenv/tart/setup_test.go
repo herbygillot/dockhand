@@ -2,6 +2,7 @@ package tart
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,41 @@ func TestStatusListsReleasesWithImages(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, status.HostRestorable())
 	require.False(t, status.HasHostImage())
+}
+
+// Status carries the refusal a check gives a Tart older than
+// tart.Minimum, naming the Tart found, so setup doesn't call it ready
+// (#372).
+func TestStatusSaysATartTooOldForACheck(t *testing.T) {
+	t.Parallel()
+	mac := newMac()
+	status, err := testProvider(mac).Status(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, status.TooOld)
+
+	mac.version = "2.41.0"
+	p := testProvider(mac)
+	executable := filepath.Join(t.TempDir(), "tart")
+	testsupport.WriteExecutable(t, executable, "#!/bin/sh\nexit 0\n")
+	p.Tart = tartvm.Client{Env: os.Environ(), Executable: executable, Home: t.TempDir()}
+	status, err = p.Status(t.Context())
+	require.NoError(t, err)
+	require.EqualError(t, status.TooOld, "Tart 2.41.0 is installed; Dockhand requires 2.41.1 or later, which lists running VMs with ASIF disks, says when a delete left a VM, and lists VMs while one is deleted. Upgrade with sudo port upgrade tart. The Tart found is "+executable)
+
+	// An old Tart's listing can fail while an ASIF VM runs: the refusal
+	// is still said.
+	mac.listErr = tartvm.ErrListingBlocked
+	status, err = p.Status(t.Context())
+	require.NoError(t, err)
+	require.ErrorContains(t, status.TooOld, "requires 2.41.1 or later")
+
+	// A version that can't be read leaves the images listed, for the
+	// check to refuse.
+	mac.listErr, mac.versionErr = nil, errors.New("tart: no answer")
+	status, err = p.Status(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, status.TooOld)
+	require.NotEmpty(t, status.Base)
 }
 
 // Setup refuses contradictory options and unknown releases before it

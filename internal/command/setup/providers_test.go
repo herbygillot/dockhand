@@ -378,6 +378,27 @@ func providers(t *testing.T) string {
 	return strings.Join(providerLines(t.Context(), cmdtest.TestSettings(t), file), "\n") + "\n"
 }
 
+// A Tart older than a check takes isn't "ready", whatever images it has:
+// setup says what the check would, with the Tart it found (#372).
+func TestProviderLinesSayATartTooOldForACheck(t *testing.T) {
+	t.Parallel()
+	images := &fakeImages{}
+	useImages(t, images)
+	tahoe := release(t, "tahoe")
+	images.status = tart.Status{Host: tahoe, Base: []macos.Release{tahoe},
+		TooOld: errors.New("Tart 2.41.0 is installed; Dockhand requires 2.41.1 or later. The Tart found is /usr/local/bin/tart")}
+	lines := providers(t)
+	require.Contains(t, lines, "tart     ! Tart 2.41.0 is installed; Dockhand requires 2.41.1 or later. The Tart found is /usr/local/bin/tart\n")
+	require.NotContains(t, lines, "ready for macOS")
+
+	// Without an image, the next step is the upgrade, never setup tart,
+	// which would refuse the same Tart.
+	images.status.Base = nil
+	steps := missingSteps(t.Context(), cmdtest.TestSettings(t))
+	require.Contains(t, steps, "sudo port upgrade tart")
+	require.NotContains(t, steps, "dockhand setup tart")
+}
+
 // An image whose MacPorts is older than this Mac's is said, with how to
 // make it again.
 func TestProviderLinesSayAnImageBehindThisMacsMacPorts(t *testing.T) {
