@@ -180,6 +180,7 @@ func TestARootStopNotSeenSaysHowToStopItByHand(t *testing.T) {
 // lifecycle design's "Local and Script": a put-back as root needs sudo).
 func TestARootPutBackWhereSudoWouldAskSaysHowByHand(t *testing.T) {
 	t.Parallel()
+	testsupport.MacOnly(t, "its sudo reads its standard input with BSD stat")
 	sudo := filepath.Join(t.TempDir(), "sudo")
 	asked := filepath.Join(t.TempDir(), "asked")
 	input := filepath.Join(t.TempDir(), "input")

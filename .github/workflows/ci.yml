@@ -33,7 +33,10 @@ permissions:
 jobs:
   check:
     runs-on: macos-latest
-    timeout-minutes: 30
+    # The suite outgrew 30 minutes here: every run from Nov 11 to v0.9.0's
+    # tag was cancelled in make test, its last packages still running, and
+    # read as red with no failure of its own.
+    timeout-minutes: 60
 
     steps:
       - name: Check out repository
@@ -163,7 +166,8 @@ jobs:
     # The suite takes about 20 minutes here, and Prepare's update builds
     # a PortIndex of the whole tree, about 20 more: 40 cancelled one run
     # in its last minute (3316ae31), and another finished 45 seconds short.
-    timeout-minutes: 60
+    # By v0.9.0 the suite alone ran past 60 in make test.
+    timeout-minutes: 90
 
     steps:
       - name: Check out repository

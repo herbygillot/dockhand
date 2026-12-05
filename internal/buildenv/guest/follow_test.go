@@ -71,9 +71,12 @@ func TestAStalledBuildIsEndedAndTriedAgain(t *testing.T) {
 	tahoe, err := macos.ReleaseForDarwin(25)
 	require.NoError(t, err)
 	build := &saying{}
-	f := &Follower{Root: "/guest", Poll: time.Millisecond, Stall: 200 * time.Millisecond}
+	// A bound long enough that a poll lands in its second half on a slow
+	// runner: at 200ms, GitHub's Intel runner polled past the half and
+	// straight to the end, and the warning was never said.
+	f := &Follower{Root: "/guest", Poll: time.Millisecond, Stall: 2 * time.Second}
 	err = f.Follow(t.Context(), stalledGuest{}, running{}, job, build, tahoe)
-	require.ErrorContains(t, err, "libharbor's log grew by nothing for 200ms, so its build is taken as stalled, and tried again (providers.tart.stall_timeout)")
+	require.ErrorContains(t, err, "libharbor's log grew by nothing for 2s, so its build is taken as stalled, and tried again (providers.tart.stall_timeout)")
 	require.Equal(t, refusal.Infrastructure, refusal.KindOf(err), "%v", err)
 	require.Len(t, build.recorded, 1)
 	require.Equal(t, model.OutcomeInterrupted, build.recorded[0].Result.Outcome)

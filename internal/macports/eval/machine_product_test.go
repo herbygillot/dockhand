@@ -37,6 +37,18 @@ func productObservationSession(t *testing.T, e *Evaluator, bound macports.Contex
 	return &observe.Session{Ports: e, Primary: bound.Target(), Target: bound.Target(), Native: native, Project: func(context.Context, []byte) (*workspace.Workspace, error) { return w, nil }}
 }
 
+// modeledIntel is an Intel release that isn't the host's own: the
+// machine-read experiment runs only where a release is modeled, and macOS
+// 15 on Intel is the native context of GitHub's Intel runner, where these
+// tests read no experiment at all (#389).
+func modeledIntel(native model.Platform) model.Platform {
+	platform := model.Platform{OS: "darwin", Version: "24", Architecture: "x86_64"}
+	if native == platform {
+		platform.Version = "23"
+	}
+	return platform
+}
+
 func TestMachineReadProductFixtureGate(t *testing.T) {
 	for _, f := range []struct{ name, body, want, field string }{
 		{"set-field", `set distfiles x-${build.jobs}.tgz`, "differs", "distfiles"},
@@ -64,7 +76,7 @@ func TestMachineReadProductFixtureGate(t *testing.T) {
 			require.NoError(t, err)
 			s := productObservationSession(t, e, bound)
 			s.Baseline = data
-			request := macports.ObservationRequest{Platform: model.Platform{OS: "darwin", Version: "24", Architecture: "x86_64"}, Declarations: true, SelectedOnly: true}
+			request := macports.ObservationRequest{Platform: modeledIntel(s.Native), Declarations: true, SelectedOnly: true}
 			got, err := s.One(t.Context(), data, request, true)
 			require.NoError(t, err)
 			p := got.Ports["fixture"]
@@ -147,7 +159,7 @@ func TestMachineExperimentSharedBeforeOneAndObserveCache(t *testing.T) {
 	s.Baseline = data
 	counter := &countedMachineObserver{Evaluator: e}
 	s.Ports = counter
-	platform := model.Platform{OS: "darwin", Version: "24", Architecture: "x86_64"}
+	platform := modeledIntel(s.Native)
 	one, err := s.One(t.Context(), data, macports.ObservationRequest{Platform: platform, Declarations: true}, false)
 	require.NoError(t, err)
 	many, err := s.Observe(t.Context(), data, []model.Platform{platform}, true, false)

@@ -370,6 +370,7 @@ func TestAStopReadsTheRecordAgainOnceItHasTheLock(t *testing.T) {
 // (the lifecycle design's rule 4).
 func TestARootBuildIsHandedTheLockAsItsStandardInput(t *testing.T) {
 	t.Parallel()
+	testsupport.MacOnly(t, "its command reads its standard input with BSD stat")
 	sudo := filepath.Join(t.TempDir(), "sudo")
 	testsupport.WriteExecutable(t, sudo, "#!/bin/sh\n[ \"$1\" = -n ] && shift\nexec \"$@\"\n")
 	report := filepath.Join(t.TempDir(), "stdin")
@@ -420,6 +421,7 @@ func guestSays(dir string) string {
 // rule 4, ruling of 2026-11-23).
 func TestARootBuildsGuestIsKilledByTheRootStop(t *testing.T) {
 	t.Parallel()
+	testsupport.MacOnly(t, "the root stop compares a darwin start time (procid.Seconds)")
 	sudo, rootStop, asked := rootStandIns(t)
 	var dir string
 	started, dir, lock, out := launchedSpec(t, func(spec *Spec) {
@@ -473,6 +475,7 @@ func TestARootBuildThatRecordedNothingKeepsItsLock(t *testing.T) {
 // waits on a prompt (architecture's question of 2026-11-24).
 func TestARootStopSudoRefusesIsNotKnown(t *testing.T) {
 	t.Parallel()
+	testsupport.MacOnly(t, "the root stop compares a darwin start time (procid.Seconds)")
 	sudo, _, _ := rootStandIns(t)
 	refused := filepath.Join(t.TempDir(), "root-stop")
 	asked := filepath.Join(t.TempDir(), "asked")
