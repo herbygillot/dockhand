@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,9 +44,12 @@ var (
 // on a refresh, in the tree it is given, the way the real one returns its
 // edits: file edits with preconditions, and the edited tree.
 type fakePreparer struct {
-	t        *testing.T
-	repo     *git.Repository
-	version  string
+	t       *testing.T
+	repo    *git.Repository
+	version string
+	// mu guards requests: parallel subtests share one preparer, and each
+	// Prepare records its request (a race CI's Linux job reported).
+	mu       sync.Mutex
 	requests []editprep.Request
 	// during runs while the edit is prepared.
 	during func()
@@ -99,7 +103,9 @@ func (p *fakePreparer) ResolveRelease(_ context.Context, r editprep.Request) (mo
 }
 
 func (p *fakePreparer) Prepare(ctx context.Context, r editprep.Request) (editprep.Result, error) {
+	p.mu.Lock()
 	p.requests = append(p.requests, r)
+	p.mu.Unlock()
 	// The editor holds a version update's request to its release's, as
 	// portedit's planArchiveVersion does: update --outdated gave a found
 	// release with its version, and every port was refused (field
