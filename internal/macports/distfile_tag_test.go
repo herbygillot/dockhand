@@ -25,3 +25,24 @@ func TestADistfilesTagIsCutAsBaseCutsIt(t *testing.T) {
 		require.Equal(t, want, [2]string{name, tag}, file)
 	}
 }
+
+// A master_sites entry without a scheme names a mirror group, split as
+// Base's checksites splits it: group, subdirectory, tag (#298).
+func TestAMirrorGroupIsSplitAsBaseSplitsIt(t *testing.T) {
+	t.Parallel()
+	for site, want := range map[string][3]string{
+		"pypi:c/cbor2":       {"pypi", "c/cbor2", ""},
+		"gnu":                {"gnu", "", ""},
+		"gnu::docs":          {"gnu", "", "docs"},
+		"sourceforge:x:y":    {"sourceforge", "x", "y"},
+		"macports_distfiles": {"macports_distfiles", "", ""},
+	} {
+		group, subdir, tag, ok := macports.MirrorGroup(site)
+		require.True(t, ok, site)
+		require.Equal(t, want, [3]string{group, subdir, tag}, site)
+	}
+	for _, site := range []string{"https://example.org/dist/", "file:///opt/local/libexec/rust-bootstrap:transition_vendor", "a:b:c:d", ":sub"} {
+		_, _, _, ok := macports.MirrorGroup(site)
+		require.False(t, ok, site)
+	}
+}

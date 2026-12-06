@@ -526,7 +526,7 @@ func (s *Service) fillEmptyBlock(ctx context.Context, request Request, input, ba
 		return result, ErrUnsupported.Because("%s: %w", name, err)
 	}
 	port := result.Prepared.Ports[name]
-	sources, err := distfetch.Sources(port, base.portdirIn(result.Prepared.Root))
+	sources, err := distfetch.Sources(port, base.portdirIn(result.Prepared.Root), distfetch.Fetched(result.Downloads, nil))
 	if err != nil {
 		return result, err
 	}

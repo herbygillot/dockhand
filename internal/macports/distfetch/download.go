@@ -35,9 +35,20 @@ type Download struct {
 	portfile.Checksum
 }
 
-// Source is one declared distfile and the single direct location it is
-// fetched from.
-type Source struct{ Name, URL string }
+// Source is one declared distfile and where it is fetched from: its
+// direct location, and, for a distfile a mirror group serves, the further
+// locations MacPorts' fetch plan lists after it, tried in order.
+type Source struct {
+	Name, URL string
+	Also      []string
+}
+
+// Locations are the source's locations in the order they're tried.
+func (s Source) Locations() []string { return append([]string{s.URL}, s.Also...) }
+
+// Planned gives MacPorts' own fetch plan for the port, its mirror groups
+// expanded; Sources asks for it only where a distfile's site is a group.
+type Planned func() ([]macports.Distfile, error)
 
 // Client fetches archives, each of any size, as long as data keeps
 // arriving; the zero value uses dockhand's download client and a stall of
@@ -110,9 +121,14 @@ func LocalPatches(info macports.PortInfo, portdir string) error {
 	return nil
 }
 
-// Sources maps the evaluated distfiles to their direct locations after
-// the archive policy checks.
-func Sources(info macports.PortInfo, portdir string) ([]Source, error) {
+// Sources maps the evaluated distfiles to their locations after the
+// archive policy checks: a distfile's one direct master site, or, where a
+// mirror group serves it, as PyPI's serves every py- port, the locations
+// planned gives for it, which only MacPorts can expand. A local file://
+// site with a tag, as rust_build's for a bootstrap transition, is left out
+// where no distfile selects it, and refused naming the distfile that does
+// (#298).
+func Sources(info macports.PortInfo, portdir string, planned Planned) ([]Source, error) {
 	if err := CheckPolicy(info, portdir); err != nil {
 		return nil, err
 	}
@@ -124,28 +140,26 @@ func Sources(info macports.PortInfo, portdir string) ([]Source, error) {
 	if len(errs) > 0 || len(sites) == 0 {
 		return nil, portfile.ErrUnsupported.Because("master_sites value %q: direct master sites are required", info.Options["master_sites"])
 	}
-	locations := map[string][]string{}
+	locations, groups, local := map[string][]string{}, map[string][]string{}, map[string]string{}
 	for _, raw := range sites {
-		site, err := url.Parse(raw)
-		if err != nil || site.Host == "" || site.User != nil || site.Fragment != "" || !fetch.Scheme(site.Scheme) {
-			return nil, portfile.ErrUnsupported.Because("master_sites value %q: only direct HTTP(S) or FTP master sites are supported", raw)
-		}
-		tags := []string{""}
-		authority := strings.Index(raw, "://") + 3
-		pathStart := strings.Index(raw[authority:], "/")
-		if cut := strings.LastIndex(raw, ":"); pathStart >= 0 && cut > authority+pathStart {
-			tags = strings.Split(raw[cut+1:], ",")
-			for _, tag := range tags {
-				if tag == "" || !portfile.Literal(tag) {
-					return nil, portfile.ErrUnsupported.Because("master_sites value %q: invalid master-site tag", raw)
-				}
+		if group, _, tag, ok := macports.MirrorGroup(raw); ok {
+			if group == "" || (tag != "" && !portfile.Literal(tag)) {
+				return nil, portfile.ErrUnsupported.Because("master_sites value %q: invalid mirror group", raw)
 			}
-			raw = raw[:cut]
+			groups[tag] = append(groups[tag], raw)
+			continue
 		}
-		for _, tag := range tags {
-			locations[tag] = append(locations[tag], raw)
+		address, scheme, tag, err := directSite(raw)
+		if err != nil {
+			return nil, err
 		}
+		if scheme == "file" {
+			local[tag] = raw
+			continue
+		}
+		locations[tag] = append(locations[tag], address)
 	}
+	var plan map[string][]string
 	seen := map[string]bool{}
 	var result []Source
 	for _, file := range files {
@@ -153,14 +167,90 @@ func Sources(info macports.PortInfo, portdir string) ([]Source, error) {
 		if name == "" || !portfile.Literal(name) || name == "." || name == ".." || seen[name] || (tag != "" && !portfile.Literal(tag)) {
 			return nil, portfile.ErrUnsupported.Because("ambiguous distfile %s", file)
 		}
+		seen[name] = true
+		// A distfile a local site serves is refused, though another site
+		// serves it too: MacPorts may take it from the path, which
+		// dockhand doesn't read.
+		if local[tag] != "" {
+			return nil, portfile.ErrUnsupported.Because("distfile %s comes from %s, a path on this Mac, which dockhand doesn't read", name, local[tag])
+		}
 		choices := locations[tag]
+		if len(groups[tag]) > 0 {
+			if plan == nil {
+				var err error
+				if plan, err = plannedLocations(planned, groups[tag][0]); err != nil {
+					return nil, err
+				}
+			}
+			urls := plan[name]
+			if len(urls) == 0 {
+				return nil, portfile.ErrUnsupported.Because("distfile %s: MacPorts' fetch plan names no location for it", name)
+			}
+			result = append(result, Source{Name: name, URL: urls[0], Also: urls[1:]})
+			continue
+		}
 		if len(choices) != 1 {
 			return nil, portfile.ErrUnsupported.Because("distfile %s must select exactly one direct master site", file)
 		}
-		seen[name] = true
 		result = append(result, Source{Name: name, URL: strings.TrimRight(choices[0], "/") + "/" + url.PathEscape(name)})
 	}
 	return result, nil
+}
+
+// directSite reads a master site that is a URL: its address, its scheme,
+// and the tag after its path naming the distfiles it serves, empty where
+// it has none. A local file:// site with a tag is read too, for Sources to
+// leave out where nothing selects it; an untagged one would serve every
+// untagged distfile. Anything else but a direct HTTP(S) or FTP site is
+// refused.
+func directSite(raw string) (address, scheme, tag string, err error) {
+	refused := portfile.ErrUnsupported.Because("master_sites value %q: only direct HTTP(S) or FTP master sites are supported", raw)
+	authority := strings.Index(raw, "://")
+	if authority < 0 {
+		return "", "", "", refused
+	}
+	authority += 3
+	address = raw
+	// A tag follows the path, so a port after the host isn't read as one.
+	if pathStart := strings.Index(raw[authority:], "/"); pathStart >= 0 {
+		if cut := strings.LastIndex(raw, ":"); cut > authority+pathStart {
+			address, tag = raw[:cut], raw[cut+1:]
+			if tag == "" || !portfile.Literal(tag) || strings.Contains(tag, ",") {
+				return "", "", "", portfile.ErrUnsupported.Because("master_sites value %q: invalid master-site tag", raw)
+			}
+		}
+	}
+	site, parseErr := url.Parse(address)
+	if parseErr != nil || site.User != nil || site.Fragment != "" {
+		return "", "", "", refused
+	}
+	local := site.Scheme == "file" && site.Host == "" && tag != ""
+	if !local && (!fetch.Scheme(site.Scheme) || site.Host == "") {
+		return "", "", "", refused
+	}
+	return address, site.Scheme, tag, nil
+}
+
+// plannedLocations are the locations MacPorts' fetch plan gives each
+// distfile, by name, for the mirror group site names; refused, naming the
+// site, where there's no plan to ask.
+func plannedLocations(planned Planned, site string) (map[string][]string, error) {
+	if planned == nil {
+		return nil, portfile.ErrUnsupported.Because("master_sites value %q: a mirror group, which only MacPorts' fetch plan expands", site)
+	}
+	plan, err := planned()
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string][]string{}
+	for _, file := range plan {
+		for _, address := range file.URLs {
+			if parsed, err := url.Parse(address); err == nil && fetch.Scheme(parsed.Scheme) && parsed.Host != "" && parsed.User == nil && parsed.Fragment == "" {
+				byName[file.Name] = append(byName[file.Name], address)
+			}
+		}
+	}
+	return byName, nil
 }
 
 func (c Client) download(ctx context.Context, info macports.PortInfo, source Source, output io.Writer) (Download, error) {

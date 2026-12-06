@@ -467,6 +467,76 @@ extract.rename no
 	}
 }
 
+// A Cargo port whose source a mirror group serves, as PyPI's serves
+// py-cbor2's, has its crates regenerated from the archives MacPorts' plan
+// locates: dockhand read master_sites by hand for Cargo and Go ports and
+// refused a group as "only direct HTTP(S) or FTP master sites are
+// supported" (#298). A local file:// site with a tag no distfile selects,
+// as rust_build's, is left out.
+func TestACargoPortAMirrorGroupServesIsUpdated(t *testing.T) {
+	t.Parallel()
+	for _, auxiliary := range []bool{false, true} {
+		t.Run(fmt.Sprintf("auxiliary=%v", auxiliary), func(t *testing.T) { cargoFromAMirrorGroup(t, auxiliary) })
+	}
+}
+
+// cargoFromAMirrorGroup updates a Cargo port whose source a mirror group
+// serves; with auxiliary, beside an archive the group serves that the
+// version leaves alone and nothing extracts, which isn't fetched again,
+// and is located where the current version's plan has it.
+func cargoFromAMirrorGroup(t *testing.T, auxiliary bool) {
+	sha := strings.Repeat("b", 64)
+	lock := func(name string) string {
+		return fmt.Sprintf("version = 4\n[[package]]\nname = \"fixture\"\nversion = \"1.0.0\"\n[[package]]\nname = %q\nversion = \"1.2.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = %q\n", name, sha)
+	}
+	before := manifestArchive(t, "Cargo.lock", lock("old"), "1.0")
+	after := manifestArchive(t, "Cargo.lock", lock("new"), "2.0")
+	extra := `options cargo.crates cargo.crates_github cargo.update cargo.dir
+ default cargo.crates {}
+ default cargo.crates_github {}
+ default cargo.update no
+ default cargo.dir {${worksrcpath}}
+ proc fixture_crates {} {
+  foreach {name version checksum} [option cargo.crates] {
+   distfiles-append ${name}-${version}.crate:crate-${name}
+   master_sites-append https://static.crates.io/crates/${name}:crate-${name}
+   checksums-append ${name}-${version}.crate sha256 $checksum
+  }
+  master_sites-append file:///opt/local/libexec/rust-bootstrap:transition_vendor
+ }
+ port::register_callback fixture_crates
+cargo.crates old 1.2.3 ` + sha + "\n"
+	if auxiliary {
+		extra = strings.Replace(extra, " port::register_callback fixture_crates", ` proc fixture_pinned {} {
+  master_sites-append fixturemirror:frozen:pin
+ }
+ port::register_callback fixture_pinned
+ port::register_callback fixture_crates`, 1) + `checksums ${distname}${extract.suffix} sha256 aaaa size 1 pinned-v8.gz sha256 cccc size 4
+distfiles-append pinned-v8.gz:pin
+extract.only ${distname}${extract.suffix}
+`
+	}
+	var requests atomic.Int64
+	service, request := versionFixture(t, "mirror", extra, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if strings.Contains(r.URL.Path, "/1.0/") {
+			_, _ = w.Write(before)
+		} else {
+			_, _ = w.Write(after)
+		}
+	})
+	script := "if /usr/bin/grep -q 'name = \"old\"' \"$1\"; then\nprintf '%s\\n' 'cargo.crates old 1.2.3 " + sha + "'\nelse\nprintf '%s\\n' 'cargo.crates new 1.2.3 " + sha + "'\nfi"
+	service.DependencyTools = depblock.Tools{Cargo2Port: dependencyHelper(t, script), Go2Port: "absent"}
+	result, err := service.Prepare(yours(t), request)
+	require.NoError(t, err)
+	require.Contains(t, string(result.Files[0].After), "cargo.crates new 1.2.3")
+	require.Contains(t, string(result.Files[0].After), "master_sites fixturemirror:${version}")
+	require.Equal(t, int64(2), requests.Load(), "the pinned archive isn't fetched")
+	if auxiliary {
+		require.Contains(t, string(result.Files[0].After), "pinned-v8.gz sha256 cccc size 4")
+	}
+}
+
 // A Cargo port whose new source ships no Cargo.lock, cargo.update off,
 // takes its version, checksums and patches, keeps its crate list byte for
 // byte, and holds for a look under crates-unlocked, naming the directories
@@ -561,8 +631,17 @@ func TestACargoSourceWithoutALock(t *testing.T) {
 	}
 }
 
+// A Git crate's archive is fetched from where the evaluated PortGroup
+// puts it, as is the port's source a mirror group serves, which only the
+// Git crates' fetch needn't locate (#298).
 func TestCargoGitArchivesUseEvaluatedPortGroupLocations(t *testing.T) {
 	t.Parallel()
+	for _, style := range []string{"setup", "mirror"} {
+		t.Run(style, func(t *testing.T) { cargoGitArchives(t, style) })
+	}
+}
+
+func cargoGitArchives(t *testing.T, style string) {
 	oldCommit, newCommit := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	gitBody := "git dependency archive"
 	checksum := fmt.Sprintf("%x", sha256.Sum256([]byte(gitBody)))
@@ -576,11 +655,14 @@ source = "git+https://github.com/owner/gitdep?branch=main#%s"
 	}
 	before := manifestArchive(t, "Cargo.lock", lock(oldCommit), "1.0")
 	after := manifestArchive(t, "Cargo.lock", lock(newCommit), "2.0")
+	// The site is read before a mirror group replaces master_sites.
 	extra := `options cargo.crates cargo.crates_github
  default cargo.crates {}
  default cargo.crates_github {}
+ set fixture_git_site [lindex [option master_sites] 0]
  proc fixture_git_crates {} {
-  set site [lindex [option master_sites] 0]
+  global fixture_git_site
+  set site $fixture_git_site
   foreach {name repo branch commit sum} [option cargo.crates_github] {
    set file ${name}-${commit}.tar.gz
    distfiles-append ${file}:gitcrate
@@ -591,7 +673,7 @@ source = "git+https://github.com/owner/gitdep?branch=main#%s"
  port::register_callback fixture_git_crates
  ` + "cargo.crates_github gitdep owner/gitdep main " + oldCommit + " " + checksum + "\n"
 	var gitDownloads atomic.Int64
-	service, request := versionFixture(t, "setup", extra, func(w http.ResponseWriter, r *http.Request) {
+	service, request := versionFixture(t, style, extra, func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/git/") {
 			gitDownloads.Add(1)
 			require.Contains(t, r.URL.RawQuery, "dummy=/gitdep-")

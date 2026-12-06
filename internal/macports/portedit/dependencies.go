@@ -242,8 +242,9 @@ func (s *Service) dependencyBase(ctx context.Context, request Request, input *so
 
 	// The stripped baseline was evaluated in an overlay, and its paths name
 	// that overlay; the sources policy checks them against its port
-	// directory there.
-	all, err := distfetch.Sources(base.info, base.portdirIn(base.before.Root))
+	// directory there. A distfile a mirror group serves is where MacPorts'
+	// plan for the baseline says (#298).
+	all, err := distfetch.Sources(base.info, base.portdirIn(base.before.Root), func() ([]macports.Distfile, error) { return shippedPlan(ctx, base) })
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -366,7 +367,7 @@ func (s *Service) prepareDependencyVersion(ctx context.Context, request Request,
 		return Result{}, err
 	}
 	next := result.Prepared.Ports[input.target.Name]
-	nextSources, err := distfetch.Sources(next, base.portdirIn(result.Prepared.Root))
+	nextSources, err := distfetch.Sources(next, base.portdirIn(result.Prepared.Root), distfetch.Fetched(result.Downloads, all))
 	if err != nil {
 		return Result{}, err
 	}
@@ -656,7 +657,25 @@ func (s *Service) gitCrateChecksums(ctx context.Context, request Request, input 
 		info.Options[key] = ""
 	}
 	info.Options["patchfiles"] = ""
-	sources, err := distfetch.Sources(info, "")
+	// Only the Git crates' archives are fetched here, so only theirs are
+	// mapped to their sites: a source a mirror group serves needn't be
+	// located (#298).
+	distfiles, errs := syntax.ListValues(info.Options["distfiles"])
+	if len(errs) > 0 {
+		return nil, ErrFidelity.Because("evaluated distfiles aren't a list")
+	}
+	var crates []string
+	for _, file := range distfiles {
+		name, _ := macports.DistfileTag(file)
+		if slices.ContainsFunc(generated.Git, func(crate depblock.GitCrate) bool { return crate.Distfile() == name }) {
+			crates = append(crates, file)
+		}
+	}
+	if len(crates) == 0 {
+		return nil, ErrFidelity.Because("Git crate archive missing from evaluated PortGroup")
+	}
+	info.Options["distfiles"] = strings.Join(crates, " ")
+	sources, err := distfetch.Sources(info, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -669,7 +688,7 @@ func (s *Service) gitCrateChecksums(ctx context.Context, request Request, input 
 		if !ok {
 			return nil, ErrFidelity.Because("Git crate archive missing from evaluated PortGroup")
 		}
-		download, err := s.Archives.Store("").Fetch(ctx, info, source)
+		download, err := s.Archives.Store("").FetchFirst(ctx, info, source.Name, source.Locations())
 		if err != nil {
 			return nil, err
 		}

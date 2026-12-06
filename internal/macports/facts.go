@@ -507,6 +507,28 @@ func servedFrom(distfiles, tags []string) string {
 	return ""
 }
 
+// MirrorGroup reads a master_sites entry that names one of MacPorts' mirror
+// groups, such as "pypi:c/cbor2" or "gnu::docs", as Base's checksites
+// splits one: the group, the subdirectory under each of its sites, and the
+// tag naming which distfiles it serves. An entry with a scheme, a URL, is
+// none (ok false); so is one of more than three parts, which Base ignores
+// (port1.0/fetch_common.tcl).
+func MirrorGroup(site string) (group, subdir, tag string, ok bool) {
+	if siteURL.MatchString(site) {
+		return "", "", "", false
+	}
+	parts := strings.Split(site, ":")
+	if len(parts) > 3 || parts[0] == "" {
+		return "", "", "", false
+	}
+	parts = append(parts, "", "")
+	return parts[0], parts[1], parts[2], true
+}
+
+// siteURL is Base's pattern for a master site that is a URL, not a mirror
+// group (fetch_common.tcl, url_re).
+var siteURL = regexp.MustCompile(`[a-zA-Z]+://.+`)
+
 // taggedURL is Base's pattern for a site with a tag after it
 // (fetch_common.tcl, tagged_url_re).
 var taggedURL = regexp.MustCompile(`^([a-zA-Z]+://.+/?):([0-9A-Za-z_-]+)$`)

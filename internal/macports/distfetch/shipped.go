@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -101,13 +102,33 @@ func (s *Store) SharedMirrorCopy(ctx context.Context, info macports.PortInfo, do
 	return subdir, Differs(download.Checksum, mirrored.Checksum)
 }
 
-// FetchPlan is a fetch plan of direct sources, each at its one location.
+// FetchPlan is a fetch plan of sources, each at its locations.
 func FetchPlan(sources []Source) []macports.Distfile {
 	plan := make([]macports.Distfile, len(sources))
 	for i, source := range sources {
-		plan[i] = macports.Distfile{Name: source.Name, URLs: []string{source.URL}}
+		plan[i] = macports.Distfile{Name: source.Name, URLs: source.Locations()}
 	}
 	return plan
+}
+
+// Fetched is the plan downloads were fetched by, each at the location it
+// came from, and, for an archive among before that wasn't fetched again,
+// as one whose name and locations a new version leaves alone isn't, its
+// locations there: where the archives are in hand, MacPorts needn't be
+// asked again where they are.
+func Fetched(downloads []Download, before []Source) Planned {
+	return func() ([]macports.Distfile, error) {
+		var plan []macports.Distfile
+		for _, download := range downloads {
+			plan = append(plan, macports.Distfile{Name: download.Name, URLs: []string{download.URL}})
+		}
+		for _, source := range before {
+			if !slices.ContainsFunc(downloads, func(d Download) bool { return d.Name == source.Name }) {
+				plan = append(plan, macports.Distfile{Name: source.Name, URLs: source.Locations()})
+			}
+		}
+		return plan, nil
+	}
 }
 
 // discard removes a kept archive that isn't the one wanted.

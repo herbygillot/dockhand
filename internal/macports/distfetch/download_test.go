@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -137,12 +138,12 @@ func TestMultipleSourcesUseExplicitMasterSiteTags(t *testing.T) {
 	t.Parallel()
 	info := archiveInfo("https://example.invalid/main:source https://example.invalid/assets:extras")
 	info.Options["distfiles"] = "main.tar.gz:source extra.tar.gz:extras"
-	sources, err := Sources(info, "")
+	sources, err := Sources(info, "", nil)
 	require.NoError(t, err)
 	require.Equal(t, []Source{{Name: "main.tar.gz", URL: "https://example.invalid/main/main.tar.gz"}, {Name: "extra.tar.gz", URL: "https://example.invalid/assets/extra.tar.gz"}}, sources)
 	for _, files := range []string{"main.tar.gz:missing", "main.tar.gz:source main.tar.gz:extras", "../main.tar.gz:source", "main.tar.gz:source,extras"} {
 		info.Options["distfiles"] = files
-		_, err = Sources(info, "")
+		_, err = Sources(info, "", nil)
 		require.ErrorIs(t, err, portfile.ErrUnsupported)
 	}
 }
@@ -155,7 +156,7 @@ func TestSourcesRefusalsNameMasterSiteValues(t *testing.T) {
 		const rejected = "file:///private/archive"
 		info := archiveInfo("https://example.invalid/ file:///private/archive")
 
-		_, err := Sources(info, "")
+		_, err := Sources(info, "", nil)
 
 		require.ErrorIs(t, err, portfile.ErrUnsupported)
 		require.ErrorContains(t, err, rejected)
@@ -165,7 +166,7 @@ func TestSourcesRefusalsNameMasterSiteValues(t *testing.T) {
 		t.Parallel()
 		info := archiveInfo("")
 
-		_, err := Sources(info, "")
+		_, err := Sources(info, "", nil)
 
 		require.ErrorIs(t, err, portfile.ErrUnsupported)
 		require.ErrorContains(t, err, `master_sites value ""`)
@@ -176,11 +177,118 @@ func TestSourcesRefusalsNameMasterSiteValues(t *testing.T) {
 		const invalid = "https://example.invalid/:bad/tag"
 		info := archiveInfo(invalid)
 
-		_, err := Sources(info, "")
+		_, err := Sources(info, "", nil)
 
 		require.ErrorIs(t, err, portfile.ErrUnsupported)
 		require.ErrorContains(t, err, invalid)
 	})
+}
+
+// A distfile a mirror group serves, as PyPI's serves py-cbor2's, is
+// fetched from where MacPorts' plan says, which only MacPorts can expand:
+// its direct locations, in its order. Without a plan the group is refused
+// by name (#298).
+func TestAMirrorGroupsDistfileIsWhereMacPortsPlanSays(t *testing.T) {
+	t.Parallel()
+	info := archiveInfo("pypi:c/cbor2 https://example.invalid/vendor:vendor")
+	info.Options["distfiles"] = "cbor2-6.3.0.tar.gz vendor.tar.gz:vendor"
+	asked := 0
+	planned := func() ([]macports.Distfile, error) {
+		asked++
+		return []macports.Distfile{
+			{Name: "cbor2-6.3.0.tar.gz", URLs: []string{"https://files.pythonhosted.org/packages/source/c/cbor2/cbor2-6.3.0.tar.gz", "file:///opt/local/var/macports/distfiles/cbor2-6.3.0.tar.gz", "https://distfiles.macports.org/py-cbor2/cbor2-6.3.0.tar.gz"}},
+			{Name: "vendor.tar.gz", URLs: []string{"https://example.invalid/vendor/vendor.tar.gz"}},
+		}, nil
+	}
+	sources, err := Sources(info, "", planned)
+	require.NoError(t, err)
+	require.Equal(t, []Source{
+		{Name: "cbor2-6.3.0.tar.gz", URL: "https://files.pythonhosted.org/packages/source/c/cbor2/cbor2-6.3.0.tar.gz", Also: []string{"https://distfiles.macports.org/py-cbor2/cbor2-6.3.0.tar.gz"}},
+		{Name: "vendor.tar.gz", URL: "https://example.invalid/vendor/vendor.tar.gz"},
+	}, sources)
+	require.Equal(t, 1, asked)
+	require.Equal(t, []macports.Distfile{
+		{Name: "cbor2-6.3.0.tar.gz", URLs: []string{"https://files.pythonhosted.org/packages/source/c/cbor2/cbor2-6.3.0.tar.gz", "https://distfiles.macports.org/py-cbor2/cbor2-6.3.0.tar.gz"}},
+		{Name: "vendor.tar.gz", URLs: []string{"https://example.invalid/vendor/vendor.tar.gz"}},
+	}, FetchPlan(sources))
+
+	// A port of direct sites alone doesn't ask.
+	direct := archiveInfo("https://example.invalid/dist")
+	_, err = Sources(direct, "", planned)
+	require.NoError(t, err)
+	require.Equal(t, 1, asked)
+
+	_, err = Sources(info, "", nil)
+	require.ErrorIs(t, err, portfile.ErrUnsupported)
+	require.ErrorContains(t, err, `master_sites value "pypi:c/cbor2": a mirror group, which only MacPorts' fetch plan expands`)
+
+	_, err = Sources(info, "", func() ([]macports.Distfile, error) { return nil, nil })
+	require.ErrorIs(t, err, portfile.ErrUnsupported)
+	require.ErrorContains(t, err, "distfile cbor2-6.3.0.tar.gz: MacPorts' fetch plan names no location for it")
+
+	failed := errors.New("evaluation failed")
+	_, err = Sources(info, "", func() ([]macports.Distfile, error) { return nil, failed })
+	require.ErrorIs(t, err, failed)
+}
+
+// A local file:// site with a tag, as rust_build adds for a bootstrap
+// transition, is left out where no distfile selects its tag, and refused,
+// naming the distfile, where one does: dockhand doesn't read this Mac's
+// paths (#298, cargo and rust 1.100).
+func TestATaggedLocalSiteIsLeftOutUnlessADistfileSelectsIt(t *testing.T) {
+	t.Parallel()
+	const local = "file:///opt/local/libexec/rust-bootstrap:transition_vendor"
+	info := archiveInfo("https://static.rust-lang.org/dist " + local)
+	info.Options["distfiles"] = "rustc-1.100.0-src.tar.gz"
+	sources, err := Sources(info, "", nil)
+	require.NoError(t, err)
+	require.Equal(t, []Source{{Name: "rustc-1.100.0-src.tar.gz", URL: "https://static.rust-lang.org/dist/rustc-1.100.0-src.tar.gz"}}, sources)
+
+	info.Options["distfiles"] = "rustc-1.100.0-src.tar.gz rust-std-1.99.1.tar.gz:transition_vendor"
+	_, err = Sources(info, "", nil)
+	require.ErrorIs(t, err, portfile.ErrUnsupported)
+	require.ErrorContains(t, err, "distfile rust-std-1.99.1.tar.gz comes from "+local+", a path on this Mac, which dockhand doesn't read")
+
+	// Served by another site too, it's still refused: MacPorts may take
+	// it from the path.
+	for _, also := range []string{"https://example.invalid/vendor:transition_vendor", "fixturemirror::transition_vendor"} {
+		info.Options["master_sites"] = "https://static.rust-lang.org/dist " + local + " " + also
+		_, err = Sources(info, "", func() ([]macports.Distfile, error) { return nil, nil })
+		require.ErrorContains(t, err, "distfile rust-std-1.99.1.tar.gz comes from "+local, also)
+	}
+}
+
+// An empty master_sites entry, as Tcl's {} reads, is refused, never a
+// panic; a location MacPorts' plan gives with credentials or a fragment
+// isn't fetched (#298).
+func TestOddSitesAreRefused(t *testing.T) {
+	t.Parallel()
+	info := archiveInfo("{} https://example.invalid/dist")
+	_, err := Sources(info, "", nil)
+	require.ErrorIs(t, err, portfile.ErrUnsupported)
+	require.ErrorContains(t, err, `master_sites value "": only direct HTTP(S) or FTP master sites are supported`)
+
+	info = archiveInfo("fixturemirror")
+	sources, err := Sources(info, "", func() ([]macports.Distfile, error) {
+		return []macports.Distfile{{Name: "source-2.tar.gz", URLs: []string{"https://user:secret@example.invalid/source-2.tar.gz", "https://example.invalid/#/source-2.tar.gz", "https://example.invalid/source-2.tar.gz"}}}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []Source{{Name: "source-2.tar.gz", URL: "https://example.invalid/source-2.tar.gz", Also: []string{}}}, sources)
+}
+
+// The plan of archives in hand is where each was fetched from, and, for
+// one the new version didn't fetch again, where the current version's
+// sources have it (#298).
+func TestFetchedPlansWhatWasntFetchedAgainAsBefore(t *testing.T) {
+	t.Parallel()
+	downloads := []Download{{URL: "https://example.invalid/2.0/source.tar.gz", Checksum: portfile.Checksum{Name: "source.tar.gz"}}}
+	before := []Source{{Name: "source.tar.gz", URL: "https://example.invalid/1.0/source.tar.gz"}, {Name: "pinned.gz", URL: "https://example.invalid/pinned.gz", Also: []string{"https://mirror.invalid/pinned.gz"}}}
+	plan, err := Fetched(downloads, before)()
+	require.NoError(t, err)
+	require.Equal(t, []macports.Distfile{
+		{Name: "source.tar.gz", URLs: []string{"https://example.invalid/2.0/source.tar.gz"}},
+		{Name: "pinned.gz", URLs: []string{"https://example.invalid/pinned.gz", "https://mirror.invalid/pinned.gz"}},
+	}, plan)
 }
 
 func TestCredentialsStopPreparationBeforeDownload(t *testing.T) {
@@ -205,7 +313,7 @@ func TestFetchCompatibilityDiagnosisSurvivesPreparationBoundary(t *testing.T) {
 	t.Parallel()
 	info := archiveInfo("https://example.invalid")
 	info.OptionErrors = map[string]string{"fetch.archive_compatible": "MacPorts Base 99.0: fetch target record is unavailable; prepare this port manually"}
-	_, err := Sources(info, t.TempDir())
+	_, err := Sources(info, t.TempDir(), nil)
 	require.ErrorIs(t, err, portfile.ErrUnsupported)
 	require.ErrorContains(t, err, "MacPorts Base 99.0")
 	require.ErrorContains(t, err, "prepare this port manually")
@@ -213,7 +321,7 @@ func TestFetchCompatibilityDiagnosisSurvivesPreparationBoundary(t *testing.T) {
 
 // Test-only conveniences over the single-archive path.
 func downloadSource(info macports.PortInfo) (string, string, error) {
-	files, err := Sources(info, "")
+	files, err := Sources(info, "", nil)
 	if err != nil {
 		return "", "", err
 	}
@@ -228,7 +336,7 @@ func (c Client) fetchOne(ctx context.Context, info macports.PortInfo) (Download,
 	if err != nil {
 		return Download{}, err
 	}
-	return c.Store("").Fetch(ctx, info, Source{name, address})
+	return c.Store("").Fetch(ctx, info, Source{Name: name, URL: address})
 }
 
 // fetch.ignore_sslcert is read as Tcl reads a boolean: any spelling of

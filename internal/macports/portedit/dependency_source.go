@@ -55,7 +55,7 @@ func originalDependencySource(ctx context.Context, store *distfetch.Store, info 
 	}
 	if downloads == nil {
 		for _, source := range fetch {
-			download, err := store.Fetch(ctx, info, source)
+			download, err := store.FetchFirst(ctx, info, source.Name, source.Locations())
 			if err != nil {
 				return depblock.Input{}, nil, nil, err
 			}
