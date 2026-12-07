@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/herbygillot/dockhand/internal/buildinfo"
@@ -102,6 +103,45 @@ func (c Commit) subject() string {
 	return subject
 }
 
+// EarlierPass is a no-check submission's last passing check of an earlier
+// commit: its name, check-799, its commit, short, and every file changed
+// since, with what happened to it (#391), only those the branch itself
+// changes. MasterMoved says the branch's master commit is another than
+// the check's, by a rebase or its undo. FilesLeftOut counts those left out to keep the
+// description within GitHub's limit (Compose).
+type EarlierPass struct {
+	Check, Commit string
+	Files         []ChangedFile
+	FilesLeftOut  int
+	MasterMoved   bool
+}
+
+// ChangedFile is a file changed since an earlier check, and how.
+type ChangedFile struct {
+	Path   string
+	Change FileChange
+}
+
+// FileChange is what happened to a file: changed, added, or removed.
+type FileChange int
+
+const (
+	FileChanged FileChange = iota
+	FileAdded
+	FileRemoved
+)
+
+func (c FileChange) String() string {
+	switch c {
+	case FileAdded:
+		return "added"
+	case FileRemoved:
+		return "removed"
+	default:
+		return "changed"
+	}
+}
+
 // NewPort is a port a branch adds: its name and version, its one line,
 // its homepage, and its license in a person's words.
 type NewPort struct {
@@ -115,10 +155,9 @@ type NewPort struct {
 type TestedOn struct {
 	NoCheck, Pending bool
 	// EarlierPass is, with NoCheck, the branch's last check that passed on
-	// an earlier commit and what changed since, in words: "check-799
-	// passed for 1a2b3c4; since then textproc/capnproto/Portfile changed,
-	// which no check here covers" (#246).
-	EarlierPass string
+	// an earlier commit and the files changed since (#246); nil where none
+	// stands.
+	EarlierPass *EarlierPass
 	Reports     []Report
 	Columns     []string
 	Rows        []Row
@@ -257,6 +296,19 @@ func Compose(facts Facts) string {
 		return body
 	}
 	tested := &facts.TestedOn
+	if earlier := tested.EarlierPass; earlier != nil && len(earlier.Files) > 0 {
+		trimmed := *earlier
+		tested.EarlierPass = &trimmed
+		all, files := earlier.Files, len(earlier.Files)
+		kept := keepWithin(files, func(n int) bool {
+			trimmed.Files, trimmed.FilesLeftOut = all[:n], earlier.FilesLeftOut+files-n
+			return Fits(compose(facts))
+		})
+		trimmed.Files, trimmed.FilesLeftOut = all[:kept], earlier.FilesLeftOut+files-kept
+		if body = compose(facts); Fits(body) {
+			return body
+		}
+	}
 	if rows := len(tested.Rows); rows > 0 {
 		all := tested.Rows
 		kept := keepWithin(rows, func(n int) bool {
@@ -455,11 +507,60 @@ func tickedTypes(section string) []string {
 }
 
 // earlierPass says a no-check submission's earlier passing check, where
-// there is one, and that the files now submitted were not checked.
+// there is one, how many files changed since, and that the files now
+// submitted were not checked; every file is named under it, with what
+// happened to it, in a list a reviewer opens (#391), where a sentence had
+// named four, each "changed", a removed one too.
 func earlierPass(b *strings.Builder, tested TestedOn) {
-	if tested.EarlierPass != "" {
-		fmt.Fprintf(b, "\nAn earlier commit was checked: %s. The files submitted here were not checked.\n", tested.EarlierPass)
+	earlier := tested.EarlierPass
+	if earlier == nil {
+		return
 	}
+	count := len(earlier.Files) + earlier.FilesLeftOut
+	verb := "have"
+	if count == 1 {
+		verb = "has"
+	}
+	if count == 0 {
+		since := "none of the files the branch changes differ"
+		if earlier.MasterMoved {
+			since = "the branch has moved to another master commit, and none of the files it changes differ"
+		}
+		fmt.Fprintf(b, "\nAn earlier commit was checked: %s passed for %s. Since then %s; the files submitted here were not checked.\n", earlier.Check, earlier.Commit, since)
+		return
+	}
+	moved := ""
+	if earlier.MasterMoved {
+		moved = " The branch has moved to another master commit since; only files the branch changes, then or now, are counted."
+	}
+	fmt.Fprintf(b, "\nAn earlier commit was checked: %s passed for %s. Since then %s %s changed, which no check here covers; the files submitted here were not checked.%s\n",
+		earlier.Check, earlier.Commit, prose.Plural(count, "file"), verb, moved)
+	// Neither the Files changed tab nor a git diff from the check's commit
+	// is this list, so none is named for the rest (Codex's reviews of
+	// #391).
+	leftOut := "left out to keep within GitHub's limit on a description."
+	if len(earlier.Files) == 0 {
+		fmt.Fprintf(b, "\nThe files are %s\n", leftOut)
+		return
+	}
+	fmt.Fprintf(b, "\n<details>\n<summary>Files changed since %s</summary>\n\n", earlier.Check)
+	for _, file := range earlier.Files {
+		fmt.Fprintf(b, "- %s %s\n", codeSpan(filePath(file.Path)), file.Change)
+	}
+	if earlier.FilesLeftOut > 0 {
+		fmt.Fprintf(b, "- %s %s\n", more(earlier.FilesLeftOut, "file"), leftOut)
+	}
+	fmt.Fprint(b, "\n</details>\n")
+}
+
+// filePath is a path as one line of Markdown: a path with a control
+// character, as git allows, is said quoted, so it can't end its item, and
+// so is one with a space at each end, which a code span would drop.
+func filePath(path string) string {
+	if strings.ContainsFunc(path, unicode.IsControl) || strings.HasPrefix(path, " ") && strings.HasSuffix(path, " ") {
+		return strconv.Quote(path)
+	}
+	return path
 }
 
 // Owned is the part of the description dockhand keeps up to date: Tested

@@ -91,3 +91,41 @@ func TestChangedPathsOfReadsEachPairAsChangedPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, none)
 }
+
+// PathChanges names the same paths as ChangedPaths, each with what
+// happened to it: added, removed, or, for an edit, a mode or a type
+// change, modified; a move is a removal and an addition (#391).
+func TestPathChangesSaysWhatHappenedToEachPath(t *testing.T) {
+	t.Parallel()
+	repo := snapshotRepo(t)
+	before := snapshotTree(t, repo,
+		snapshotBlob(t, repo, "deleted", "removed bytes", 0o100644),
+		snapshotBlob(t, repo, "old-name", "rename bytes", 0o100644),
+		snapshotBlob(t, repo, "modified", "before", 0o100644),
+		snapshotBlob(t, repo, "mode", "script", 0o100644),
+		snapshotBlob(t, repo, "type", "plain file", 0o100644),
+	)
+	after := snapshotTree(t, repo,
+		snapshotBlob(t, repo, "added\tname", "new bytes", 0o100644),
+		snapshotBlob(t, repo, "new-name", "rename bytes", 0o100644),
+		snapshotBlob(t, repo, "modified", "after", 0o100644),
+		snapshotBlob(t, repo, "mode", "script", 0o100755),
+		snapshotBlob(t, repo, "type", "modified", 0o120000),
+	)
+	changes, err := repo.PathChanges(t.Context(), before, after)
+	require.NoError(t, err)
+	require.Equal(t, []git.PathChange{
+		{Path: "added\tname", Change: git.Added},
+		{Path: "deleted", Change: git.Removed},
+		{Path: "mode", Change: git.Modified},
+		{Path: "modified", Change: git.Modified},
+		{Path: "new-name", Change: git.Added},
+		{Path: "old-name", Change: git.Removed},
+		{Path: "type", Change: git.Modified},
+	}, changes)
+	none, err := repo.PathChanges(t.Context(), before, before)
+	require.NoError(t, err)
+	require.Empty(t, none)
+	_, err = repo.PathChanges(t.Context(), "HEAD", after)
+	require.Error(t, err)
+}

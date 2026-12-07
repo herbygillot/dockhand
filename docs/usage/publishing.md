@@ -346,8 +346,11 @@ These choices answer different questions:
   built it there. It cannot be combined with `--draft`, `--accept`, or
   `--standing`.
   Where a check of the branch passed on an earlier commit, it names that check
-  and its commit, and the files changed since, and says the files submitted
-  were not checked.
+  and its commit, says how many files changed since and that the files
+  submitted were not checked, and lists every one of those files, each marked
+  added, changed or removed, in a collapsed list under that sentence. Only
+  files the branch itself changes are counted, and where the branch was
+  moved to another master commit since the check, it says so.
 - `submit --accept <port>`: Accept an eligible recorded failure, or a new port's
   lint warnings, for this commit.
 - `submit --accept '<port> +variant'`: Accept a variant build's failure, or a

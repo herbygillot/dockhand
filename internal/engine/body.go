@@ -39,8 +39,8 @@ type bodyFacts struct {
 	Evidence *Evidence
 	NoCheck  bool
 	// EarlierPass is, with NoCheck, the branch's last passing check of an
-	// earlier commit, in words (earlierPass).
-	EarlierPass string
+	// earlier commit and the files changed since (earlierPass).
+	EarlierPass *prdescription.EarlierPass
 	// Accepted are the failed ports accepted, each with why
 	// (SubmitPlan.Accepted).
 	Accepted map[string]AcceptedFailure
@@ -384,11 +384,16 @@ func VariantsWords(builds []VariantBuild, each bool) string {
 }
 
 // earlierPass is a no-check submission's word on the branch's last check
-// that passed on an earlier commit: its name and commit, and the files
-// changed since, so a reviewer sees how near the submitted files are to
-// ones that passed (#246). Empty where no such check stands, or it was of
-// these same files.
-func (e *Engine) earlierPass(ctx context.Context, branch model.BranchID, tree model.ObjectID) string {
+// that passed on an earlier commit: its name and commit, and every file
+// changed since, with what happened to it, so a reviewer sees how near the
+// submitted files are to ones that passed (#246, #391). Only files the
+// branch itself changes, at the check or now, are named: a branch rebased
+// since compares trees across master's move, which listed every file
+// master changed, and the sentence says master moved (architecture's read
+// of #391). A check with no base recorded is compared by the branch's
+// files now. Nil where no such check stands, or it was of these same
+// files.
+func (e *Engine) earlierPass(ctx context.Context, branch model.BranchID, base, tree model.ObjectID) *prdescription.EarlierPass {
 	var run model.Run
 	var revision model.Revision
 	err := e.Store.View(ctx, e.Repository, func(r store.Reader) error {
@@ -400,16 +405,47 @@ func (e *Engine) earlierPass(ctx context.Context, branch model.BranchID, tree mo
 		revision, err = r.Revision(run.Revision)
 		return err
 	})
-	if err != nil || run.ID == "" || revision.Source.Tree == "" || revision.Source.Tree == tree {
-		return ""
+	// A check of uncommitted files has no commit to call earlier (Codex's
+	// review of #391).
+	if err != nil || run.ID == "" || revision.Source.Tree == "" || revision.Source.Commit == "" || revision.Source.Tree == tree {
+		return nil
 	}
-	changed, err := e.Repo.ChangedPaths(ctx, string(revision.Source.Tree), string(tree))
-	if err != nil || len(changed) == 0 {
-		return ""
+	changes, err := e.Repo.PathChanges(ctx, string(revision.Source.Tree), string(tree))
+	if err != nil || len(changes) == 0 {
+		return nil
 	}
-	files := changed
-	if len(files) > 5 {
-		files = append(slices.Clone(changed[:4]), fmt.Sprintf("%d more files", len(changed)-4))
+	own := map[string]bool{}
+	for _, pair := range [][2]model.ObjectID{{revision.Source.Base, revision.Source.Tree}, {base, tree}} {
+		if pair[0] == "" {
+			continue
+		}
+		paths, err := e.Repo.ChangedPaths(ctx, string(pair[0]), string(pair[1]))
+		if err != nil {
+			return nil
+		}
+		for _, path := range paths {
+			own[path] = true
+		}
 	}
-	return fmt.Sprintf("%s passed for %s; since then %s changed, which no check here covers", run.Name(), revision.Source.Commit.Short(), prose.And(files))
+	var files []prdescription.ChangedFile
+	for _, change := range changes {
+		if own[change.Path] {
+			files = append(files, prdescription.ChangedFile{Path: change.Path, Change: fileChange(change.Change)})
+		}
+	}
+	moved := revision.Source.Base != "" && base != "" && revision.Source.Base != base
+	return &prdescription.EarlierPass{Check: run.Name(), Commit: revision.Source.Commit.Short(), Files: files, MasterMoved: moved}
+}
+
+// fileChange is git's word for what happened to a path as the
+// description says it.
+func fileChange(change git.Change) prdescription.FileChange {
+	switch change {
+	case git.Added:
+		return prdescription.FileAdded
+	case git.Removed:
+		return prdescription.FileRemoved
+	default:
+		return prdescription.FileChanged
+	}
 }

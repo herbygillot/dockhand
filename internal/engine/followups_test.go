@@ -652,7 +652,62 @@ func TestANoCheckSubmissionNamesTheEarlierPass(t *testing.T) {
 	plan, err := e.PlanSubmit(t.Context(), SubmitRequest{Branch: branch, NoCheck: true})
 	require.NoError(t, err)
 	require.Contains(t, plan.Body, "no Dockhand check result is included")
-	require.Regexp(t, `An earlier commit was checked: check-\d+ passed for [0-9a-f]{7}; since then textproc/jq/Portfile changed, which no check here covers\. The files submitted here were not checked\.`, plan.Body)
+	require.Regexp(t, `An earlier commit was checked: check-\d+ passed for [0-9a-f]{7}\. Since then 1 file has changed, which no check here covers; the files submitted here were not checked\.\n\n<details>\n<summary>Files changed since check-\d+</summary>\n\n- `+"`textproc/jq/Portfile` changed\n\n</details>\n", plan.Body)
+
+	// A file added and one removed say so, every one named (#391).
+	testsupport.WriteFiles(t, branch.Worktree, map[string]string{"textproc/jq/files/patch-new.diff": "--- a\n"})
+	testsupport.Git(t, branch.Worktree, "add", "textproc/jq/files/patch-new.diff")
+	testsupport.Git(t, branch.Worktree, "commit", "-qm", "jq: add a patch")
+	testsupport.Git(t, branch.Worktree, "rm", "-q", "textproc/jq/files/patch-new.diff")
+	testsupport.WriteFiles(t, branch.Worktree, map[string]string{"textproc/jq/files/patch-other.diff": "--- b\n"})
+	testsupport.Git(t, branch.Worktree, "add", "textproc/jq/files/patch-other.diff")
+	testsupport.Git(t, branch.Worktree, "rm", "-q", "--sparse", "devel/libharbor/Portfile")
+	testsupport.Git(t, branch.Worktree, "commit", "-qm", "jq: swap the patch")
+	branch, err = e.Branch(t.Context(), branch.ID)
+	require.NoError(t, err)
+	plan, err = e.PlanSubmit(t.Context(), SubmitRequest{Branch: branch, NoCheck: true})
+	require.NoError(t, err)
+	require.Contains(t, plan.Body, "Since then 3 files have changed")
+	require.Contains(t, plan.Body, "- `devel/libharbor/Portfile` removed\n- `textproc/jq/Portfile` changed\n- `textproc/jq/files/patch-other.diff` added\n")
+	require.NotContains(t, plan.Body, "patch-new.diff", "a file added and removed since the check isn't a change")
+}
+
+// A no-check submission of a branch rebased over a master that changed
+// files of its own since the check names only the branch's files, and
+// says master moved: the tree comparison listed every file master
+// changed, which could pass GitHub's limit (architecture's read of #391).
+func TestANoCheckSubmissionAfterARebaseNamesOnlyTheBranchsFiles(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	e, _ := f.withPreparer(t)
+	f.withFork(t, e)
+	branch := committedUpdate(t, e)
+	checked(t, e, branch, model.OutcomePassed, model.OutcomePassed)
+	unrelated := map[string]string{}
+	for i := range 300 {
+		unrelated[fmt.Sprintf("devel/other%03d/Portfile", i)] = fmt.Sprintf("name other%03d\nversion 1\n", i)
+	}
+	testsupport.WriteFiles(t, f.upstream, unrelated)
+	testsupport.Git(t, f.upstream, "add", "devel")
+	testsupport.Git(t, f.upstream, "commit", "-q", "-m", "300 new ports")
+	_, err := e.Rebase(t.Context(), branch)
+	require.NoError(t, err)
+	branch, err = e.Branch(t.Context(), branch.ID)
+	require.NoError(t, err)
+	plan, err := e.PlanSubmit(t.Context(), SubmitRequest{Branch: branch, NoCheck: true})
+	require.NoError(t, err)
+	require.Contains(t, plan.Body, "Since then the branch has moved to another master commit, and none of the files it changes differ; the files submitted here were not checked.")
+	require.NotContains(t, plan.Body, "devel/other")
+
+	testsupport.WriteFiles(t, branch.Worktree, map[string]string{"textproc/jq/Portfile": "name jq\nversion 1.8.1\ndepends_lib port:oniguruma6\n"})
+	testsupport.Git(t, branch.Worktree, "commit", "-qam", "jq: depend on oniguruma6")
+	branch, err = e.Branch(t.Context(), branch.ID)
+	require.NoError(t, err)
+	plan, err = e.PlanSubmit(t.Context(), SubmitRequest{Branch: branch, NoCheck: true})
+	require.NoError(t, err)
+	require.Contains(t, plan.Body, "Since then 1 file has changed, which no check here covers; the files submitted here were not checked. The branch has moved to another master commit since; only files the branch changes, then or now, are counted.")
+	require.Contains(t, plan.Body, "- `textproc/jq/Portfile` changed\n\n</details>")
+	require.NotContains(t, plan.Body, "devel/other")
 }
 
 // A reviewer no the person gave for a commit carries across a push that

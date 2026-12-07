@@ -462,3 +462,52 @@ func TestADescriptionThatLandedIsRecordedAsWritten(t *testing.T) {
 	require.Equal(t, Kept, sections.Description)
 	require.Empty(t, Landed(body("my own words", "their evidence"), b, b, ""), "nothing landed and nothing recorded")
 }
+
+// A no-check submission's earlier passing check names every file changed
+// since, with what happened to it, in a list a reviewer opens: a sentence
+// named four, each "changed", a removed one too (#391). A path with a
+// control character is quoted, and a list past GitHub's limit says how
+// many it left out and where they are.
+func TestAnEarlierPassNamesEveryFileAndWhatHappenedToIt(t *testing.T) {
+	t.Parallel()
+	earlier := &EarlierPass{Check: "check-799", Commit: "1a2b3c4", Files: []ChangedFile{
+		{Path: "textproc/jq/Portfile", Change: FileChanged},
+		{Path: "textproc/jq/files/patch-new.diff", Change: FileAdded},
+		{Path: "textproc/jq/files/patch-old.diff", Change: FileRemoved},
+		{Path: "textproc/jq/files/odd\nname`.diff", Change: FileAdded},
+	}}
+	owned := Owned(Facts{TestedOn: TestedOn{NoCheck: true, EarlierPass: earlier}})
+	require.Contains(t, owned, "Submitted with `dockhand submit --no-check`; no Dockhand check result is included.\n\n"+
+		"An earlier commit was checked: check-799 passed for 1a2b3c4. Since then 4 files have changed, which no check here covers; the files submitted here were not checked.\n\n"+
+		"<details>\n<summary>Files changed since check-799</summary>\n\n"+
+		"- `textproc/jq/Portfile` changed\n"+
+		"- `textproc/jq/files/patch-new.diff` added\n"+
+		"- `textproc/jq/files/patch-old.diff` removed\n"+
+		"- `` \"textproc/jq/files/odd\\nname`.diff\" `` added\n"+
+		"\n</details>\n")
+
+	one := Owned(Facts{TestedOn: TestedOn{NoCheck: true, EarlierPass: &EarlierPass{Check: "check-799", Commit: "1a2b3c4", Files: earlier.Files[:1]}}})
+	require.Contains(t, one, "Since then 1 file has changed")
+
+	many := &EarlierPass{Check: "check-799", Commit: "1a2b3c4"}
+	for i := range 4000 {
+		many.Files = append(many.Files, ChangedFile{Path: fmt.Sprintf("textproc/jq/files/patch-%04d-with-a-long-name.diff", i), Change: FileAdded})
+	}
+	body := Compose(Facts{TestedOn: TestedOn{NoCheck: true, EarlierPass: many}})
+	require.True(t, Fits(body))
+	require.Contains(t, body, "Since then 4000 files have changed")
+	require.Contains(t, body, "- `textproc/jq/files/patch-0000-with-a-long-name.diff` added\n")
+	require.Regexp(t, "- [0-9,]+ more files are left out to keep within GitHub's limit on a description\\.\n\n</details>", body)
+	require.Equal(t, 4000, len(many.Files), "the facts given aren't trimmed in place")
+
+	// A list not even one row of fits is said in a line (Codex's review of
+	// #391).
+	long := &EarlierPass{Check: "check-799", Commit: "1a2b3c4", Files: []ChangedFile{{Path: strings.Repeat("p", Limit), Change: FileAdded}}}
+	body = Compose(Facts{TestedOn: TestedOn{NoCheck: true, EarlierPass: long}})
+	require.True(t, Fits(body))
+	require.Contains(t, body, "Since then 1 file has changed, which no check here covers; the files submitted here were not checked.\n\nThe files are left out to keep within GitHub's limit on a description.\n")
+	require.NotContains(t, body, "<details>")
+
+	spaced := Owned(Facts{TestedOn: TestedOn{NoCheck: true, EarlierPass: &EarlierPass{Check: "check-799", Commit: "1a2b3c4", Files: []ChangedFile{{Path: " notes.txt ", Change: FileAdded}}}}})
+	require.Contains(t, spaced, "- `\" notes.txt \"` added\n")
+}

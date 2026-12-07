@@ -223,6 +223,61 @@ func (r *Repository) ChangedPaths(ctx context.Context, before, after string) ([]
 	return strings.Split(string(out[:len(out)-1]), "\x00"), nil
 }
 
+// Change is what happened to a path between two trees.
+type Change int
+
+const (
+	// Modified is a path in both trees whose content or mode differs.
+	Modified Change = iota
+	// Added is a path only the later tree has.
+	Added
+	// Removed is a path only the earlier tree has.
+	Removed
+)
+
+// PathChange is a path changed between two trees and what happened to it.
+type PathChange struct {
+	Path   string
+	Change Change
+}
+
+// PathChanges is ChangedPaths with what happened to each path, git's
+// --name-status: a path only the later tree has is Added, one only the
+// earlier has is Removed, and an edit or a type change Modified; any
+// other status is an error, not a guess (#391).
+func (r *Repository) PathChanges(ctx context.Context, before, after string) ([]PathChange, error) {
+	if !ValidObjectID(before) || !ValidObjectID(after) {
+		return nil, fmt.Errorf("git: changed paths require literal object IDs")
+	}
+	out, err := r.output(ctx, "diff-tree", "--no-commit-id", "--name-status", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", "-r", "-z", "--no-renames", before, after, "--")
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	if out[len(out)-1] != 0 {
+		return nil, fmt.Errorf("git: unterminated changed path")
+	}
+	fields := strings.Split(string(out[:len(out)-1]), "\x00")
+	if len(fields)%2 != 0 {
+		return nil, fmt.Errorf("git: a changed path without its status")
+	}
+	changes := make([]PathChange, 0, len(fields)/2)
+	for i := 0; i < len(fields); i += 2 {
+		var change Change
+		switch fields[i] {
+		case "A":
+			change = Added
+		case "D":
+			change = Removed
+		case "M", "T":
+			change = Modified
+		default:
+			return nil, fmt.Errorf("git: changed path %q has status %q, which isn't an addition, a removal or a change", fields[i+1], fields[i])
+		}
+		changes = append(changes, PathChange{Path: fields[i+1], Change: change})
+	}
+	return changes, nil
+}
+
 // ChangedPathsOf is ChangedPaths for each pair of trees, in one git
 // process: diff-tree reads the pairs on its input, and writes each pair's
 // line before its paths. status read each branch's in one of its own
