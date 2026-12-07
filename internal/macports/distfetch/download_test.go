@@ -375,6 +375,37 @@ func TestALocalPatchMayBeInASubdirectoryOfFiles(t *testing.T) {
 	}
 }
 
+// A local patch's name may hold a comma or an equals sign, as py-meson's
+// patch-meson-remove-Wl,-no_weak_imports.diff and audacity2's
+// patch-implement-progdial=beep.diff do: only a :tag makes a patch
+// fetched (#390). A quote, a space, a tilde or a leading ./ stays refused
+// (Codex's review of #390).
+func TestALocalPatchNameMayHoldACommaOrAnEqualsSign(t *testing.T) {
+	portdir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(portdir, "files"), 0o755))
+	for _, name := range []string{"patch-meson-remove-Wl,-no_weak_imports.diff", "patch-implement-progdial=beep.diff"} {
+		require.NoError(t, os.WriteFile(filepath.Join(portdir, "files", name), []byte("--- a\n"), 0o644))
+	}
+	port := func(patches string) macports.PortInfo {
+		return macports.PortInfo{Name: "py-meson", Options: map[string]string{"patchfiles": patches}}
+	}
+	require.NoError(t, LocalPatches(port("patch-meson-remove-Wl,-no_weak_imports.diff patch-implement-progdial=beep.diff"), portdir))
+	for _, patches := range []string{"patch-meson-remove-Wl,-no_weak_imports.diff:patches", "name,with:tag", "a\\b.diff", "patch-it's.diff", "~/patch.diff", "./patch-implement-progdial=beep.diff", "patch-a.diff/.", ",", "=", "/patch,a.diff", "sub//patch,a.diff"} {
+		require.ErrorContains(t, LocalPatches(port(patches), portdir), "is not in the port's files directory", patches)
+	}
+
+	// In a subdirectory too; one not there is said as untracked, not
+	// downloaded, and a link under such a name is still refused.
+	require.NoError(t, os.MkdirAll(filepath.Join(portdir, "files", "1.2"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(portdir, "files", "1.2", "patch-a,b=c.diff"), []byte("--- a\n"), 0o644))
+	require.NoError(t, LocalPatches(port("1.2/patch-a,b=c.diff"), portdir))
+	for _, missing := range []string{"patch-gone,1.diff", "1.2/patch-gone=2.diff"} {
+		require.ErrorContains(t, LocalPatches(port(missing), portdir), "isn't among the files Git tracks", missing)
+	}
+	require.NoError(t, os.Symlink("patch-implement-progdial=beep.diff", filepath.Join(portdir, "files", "patch-link,1.diff")))
+	require.ErrorContains(t, LocalPatches(port("patch-link,1.diff"), portdir), "is not a frozen regular file")
+}
+
 // A files directory or a patch that isn't in the files evaluated, as a
 // new port's files/ not yet added to Git, says so and what adds it:
 // shader-slang's checksums read "local patch directory is unavailable"

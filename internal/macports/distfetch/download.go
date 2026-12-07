@@ -442,10 +442,16 @@ func CheckPolicy(info macports.PortInfo, portdir string) error {
 }
 
 // localPatchName reports a patchfile named as a path under files: plain
-// segments, none "." or "..".
+// segments, none "." or "..", of letters, digits and ._-+ as a version
+// is, and the comma and the equals sign: MacPorts reads a patchfile as
+// fetched only where it ends in :tag (getdisttag), so py-meson's
+// patch-meson-remove-Wl,-no_weak_imports.diff is local (#390). A quote,
+// a space or a tilde stays refused, as MacPorts quotes a patch's name into
+// a shell command and Tcl reads ~ as a home directory (Codex's review of
+// #390); so does "./", which other readers would compare as spelled.
 func localPatchName(name string) bool {
 	for segment := range strings.SplitSeq(name, "/") {
-		if !portfile.Literal(segment) || segment == "." || segment == ".." {
+		if segment == "." || segment == ".." || !portfile.Literal(strings.NewReplacer(",", "", "=", "").Replace(segment)) {
 			return false
 		}
 	}
