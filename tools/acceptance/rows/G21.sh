@@ -7,6 +7,38 @@
 # "serve: <branch> was prepared and never checked; check-N queued" and
 # queues it. The row then stops that serve and cancels the check. Without
 # a maintainer whose ports are few and some outdated, the row isn't run.
+# Its look's outdated.json and outdated.stamp are put back as they were in
+# teardown: B7's night over the same maintainer read G21's look as its
+# last one, found the same list, and its notice stayed quiet, as it should
+# (the M1's v0.9.1-rc1 full stage).
+
+# g21_looks lists serve's last-look files under the stage's database,
+# relative to its directory.
+g21_looks() {
+	(cd "${DOCKHAND_DB%/*}" && find . -path './serve/*' \( -name outdated.json -o -name outdated.stamp \) 2>/dev/null) || :
+}
+
+# setup marks the looks saved only once they are: a teardown after a
+# failed save leaves serve's files alone (Codex's review).
+setup() {
+	local base=${DOCKHAND_DB:?}
+	base=${base%/*}
+	[ -d "$base" ] || return 0
+	g21_looks >"$ROW_DIR/looks.list" || return 1
+	if [ -s "$ROW_DIR/looks.list" ]; then
+		(cd "$base" && tar -cf "$ROW_DIR/looks.tar" -T "$ROW_DIR/looks.list") || return 1
+	fi
+	mv "$ROW_DIR/looks.list" "$ROW_DIR/looks.saved"
+}
+
+teardown() {
+	local base=${DOCKHAND_DB:?}
+	base=${base%/*}
+	[ -f "$ROW_DIR/looks.saved" ] || return 0
+	g21_looks | while IFS= read -r look; do rm -f "$base/$look"; done
+	[ ! -f "$ROW_DIR/looks.tar" ] || (cd "$base" && tar -xpf "$ROW_DIR/looks.tar")
+}
+
 act() {
 	host_only "serve's daily look over a few outdated ports" || return 0
 	if [ -z "${ACCEPT_SERVE_MAINTAINER:-}" ]; then

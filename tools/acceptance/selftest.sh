@@ -192,6 +192,42 @@ b7_case() {
 b7_case @ada '[serve]\noutdated_at = "03:00"\n' configured
 b7_case '' '[serve]\noutdated_at = "03:00"\n' "not run"
 
+# G21 puts serve's last look back as it was, so B7's night over the same
+# maintainer doesn't read G21's look as its own last one (the M1's
+# v0.9.1-rc1 full stage): a look that was there is restored, and one G21
+# wrote where none was is gone.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dockhand-selftest.XXXXXX")
+mkdir -p "$tmp/row" "$tmp/db/serve/a" "$tmp/db/serve/b"
+printf 'before\n' >"$tmp/db/serve/a/outdated.json"
+printf 'stamp\n' >"$tmp/db/serve/a/outdated.stamp"
+touch -t 202001020304 "$tmp/db/serve/a/outdated.stamp" "$tmp/when"
+(
+	export ACCEPT_STATE="$tmp" ACCEPT_STAGE=full ACCEPT_DRY=0 ROW_DIR="$tmp/row" ROW_ID=G21 ROW_LIB="$here/lib"
+	export DOCKHAND_DB="$tmp/db/dockhand.db" HOME="$tmp"
+	# shellcheck source=lib/common.sh
+	. "$here/lib/common.sh"
+	# shellcheck source=lib/protocol.sh
+	. "$here/lib/protocol.sh"
+	say() { :; }
+	# shellcheck disable=SC1090
+	. "$here/rows/G21.sh"
+	setup
+	rm -f "$tmp/db/serve/a/outdated.stamp"
+	printf 'g21\n' >"$tmp/db/serve/a/outdated.json"
+	printf 'g21\n' >"$tmp/db/serve/b/outdated.json"
+	printf 'g21\n' >"$tmp/db/serve/b/outdated.stamp"
+	teardown
+) >/dev/null 2>&1 || :
+if [ "$(cat "$tmp/db/serve/a/outdated.json" 2>/dev/null)" = before ] && [ -f "$tmp/db/serve/a/outdated.stamp" ] &&
+	[ ! "$tmp/db/serve/a/outdated.stamp" -nt "$tmp/when" ] && [ ! "$tmp/when" -nt "$tmp/db/serve/a/outdated.stamp" ] &&
+	[ ! -e "$tmp/db/serve/b/outdated.json" ] && [ ! -e "$tmp/db/serve/b/outdated.stamp" ]; then
+	echo "selftest: G21 puts serve's last look back as it was"
+else
+	echo "selftest: G21 leaves serve's last look changed: $(cd "$tmp/db" && find serve -type f -exec sh -c 'printf "%s=%s " "$1" "$(cat "$1")"' _ {} \;)"
+	fail=1
+fi
+rm -rf "$tmp"
+
 # A pause (pause.sh) stops the run at the next row boundary, with the
 # rows left written for --rows-file (#225).
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dockhand-selftest.XXXXXX")
