@@ -1727,8 +1727,8 @@ func TestAMigrationWaitsForTheProcessesOnTheOlderSchema(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UnixMilli()
 	sessions := fmt.Sprintf(`
-INSERT INTO sessions(repository_id, id, kind, pid, process_start, version, started_at, heartbeat_at, ended_at) VALUES('repo_1','ses_check','foreground',101,'p','v0.3.1',%[1]d,%[1]d,NULL);
 INSERT INTO sessions(repository_id, id, kind, pid, process_start, version, started_at, heartbeat_at, ended_at) VALUES('repo_1','ses_serve','serve',102,'p','v0.3.1',%[1]d,%[1]d,NULL);
+INSERT INTO sessions(repository_id, id, kind, pid, process_start, version, started_at, heartbeat_at, ended_at) VALUES('repo_1','ses_check','foreground',101,'p','v0.3.1',%[1]d,%[1]d,NULL);
 INSERT INTO sessions(repository_id, id, kind, pid, process_start, version, started_at, heartbeat_at, ended_at) VALUES('repo_1','ses_watch','observer',103,'p','v0.3.1',%[1]d,%[1]d,NULL);
 INSERT INTO sessions(repository_id, id, kind, pid, process_start, version, started_at, heartbeat_at, ended_at) VALUES('repo_1','ses_ended','foreground',104,'p','v0.3.0',%[1]d,%[1]d,%[1]d);
 INSERT INTO sessions(repository_id, id, kind, pid, process_start, version, started_at, heartbeat_at, ended_at) VALUES('repo_1','ses_stale','foreground',105,'p','v0.3.0',%[2]d,%[2]d,NULL);
@@ -1747,9 +1747,9 @@ INSERT INTO leases(repository_id, resource, holder, generation, acquired_at) VAL
 	started := time.UnixMilli(now).UTC()
 	require.Equal(t, &store.LiveUnderMigrationError{Processes: 2, Builds: []string{"v0.3.1"}, From: schemaVersion - 1, To: schemaVersion,
 		Live: []store.LiveProcess{
-			{Kind: "foreground", PID: 101, Build: "v0.3.1", Started: started, Checks: []int{1}},
 			{Kind: "serve", PID: 102, Build: "v0.3.1", Started: started, Leads: true},
-		}}, refused, "each named, with what it does, as status names it (the abook session)")
+			{Kind: "foreground", PID: 101, Build: "v0.3.1", Started: started, Checks: []int{1}},
+		}}, refused, "each named, with what it does, as status names it (the abook session), those started at one instant in the order they started, not by their IDs (#393)")
 	require.ErrorContains(t, err, fmt.Sprintf("2 dockhand processes are using schema %d (v0.3.1); migrating this database to schema %d would prevent them from recording further work", schemaVersion-1, schemaVersion))
 
 	s, err := Open(t.Context(), path, Options{MigrateUnderLive: true})
