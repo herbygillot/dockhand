@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -365,4 +366,20 @@ func TestAnInterruptedCheckRecordsItsCancelFirst(t *testing.T) {
 		return err
 	}))
 	require.True(t, slices.ContainsFunc(events, func(e model.Event) bool { return e.Kind == model.EventRunCancel }), "the cancel is journaled")
+}
+
+// The cancel watcher polls while the check finishes and writes the run it
+// ends: it reads the run's ID it was given, not the driver's run, which
+// finish replaces, a race CI's -race job caught in serve's tests (#392).
+func TestTheCancelWatcherReadsNoRunFinishWrites(t *testing.T) {
+	t.Parallel()
+	for i := range 20 {
+		c := service(t)
+		c.Poll = time.Microsecond
+		c.Providers = map[string]buildenv.Provider{"quiet": quiet{}}
+		run := c.queued(t, fmt.Sprintf("jq-%d", i), model.Environment{Provider: "quiet", Platform: model.Platform{OS: "darwin", Version: "25", Architecture: "arm64"}})
+		driven, err := c.Drive(t.Context(), c.session(t), run.ID)
+		require.NoError(t, err)
+		require.True(t, driven.State.Terminal())
+	}
 }

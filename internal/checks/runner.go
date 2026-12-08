@@ -378,7 +378,7 @@ func (d *driver) drive(ctx context.Context, id model.RunID) (model.Run, error) {
 	running, stop := context.WithCancel(ctx)
 	defer stop()
 	d.stop = stop
-	go d.watchCancel(running, stop)
+	go d.watchCancel(running, stop, d.run.ID)
 
 	commit, err := c.revisionCommit(ctx, revision)
 	if err != nil {
@@ -482,8 +482,9 @@ func (d *driver) recordCancel(ctx context.Context) {
 // request, in a driver that leaves such runs for the next one.
 func (d *driver) stopped() bool { return d.resumable && !d.canceled.Load() }
 
-// watchCancel polls the run for a cancel request.
-func (d *driver) watchCancel(ctx context.Context, stop context.CancelFunc) {
+// watchCancel polls the run for a cancel request. It's given the run's ID
+// rather than reading d.run, which finish replaces while it polls (#392).
+func (d *driver) watchCancel(ctx context.Context, stop context.CancelFunc, id model.RunID) {
 	ticker := time.NewTicker(d.c.Poll)
 	defer ticker.Stop()
 	for {
@@ -492,7 +493,7 @@ func (d *driver) watchCancel(ctx context.Context, stop context.CancelFunc) {
 			return
 		case <-ticker.C:
 			_ = d.c.Store.View(ctx, d.c.Repository, func(r store.Reader) error {
-				run, err := r.Run(d.run.ID)
+				run, err := r.Run(id)
 				if err == nil && run.CancelRequested != nil {
 					d.canceled.Store(true)
 					stop()
