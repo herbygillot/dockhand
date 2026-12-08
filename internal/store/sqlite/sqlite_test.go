@@ -2348,3 +2348,46 @@ INSERT INTO leases(repository_id, resource, holder, generation, acquired_at) VAL
 	require.NoError(t, kept.QueryRow(`SELECT count(*) FROM branches WHERE id = 'br_2'`).Scan(&n))
 	require.Equal(t, 1, n, "what was recorded between the attempts is in the copy")
 }
+
+// Checkouts registered within one millisecond are listed in the order
+// they were registered, not by their random IDs (#393).
+func TestRepositoriesRegisteredAtOneInstantKeepTheirOrder(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "dockhand.db"), Options{Now: func() time.Time { return at }})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+	f := fixture{store: s}
+	var want []string
+	for i := range 20 {
+		dir := fmt.Sprintf("/src/checkout-%02d/.git", i)
+		_, err := f.store.Register(t.Context(), dir)
+		require.NoError(t, err)
+		want = append(want, dir)
+	}
+	dirs, err := f.store.Repositories(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, want, dirs)
+}
+
+// Of merged branches of one name created at the same instant, the newest
+// is the one recorded last, not the one whose random ID sorts last
+// (#393).
+func TestTheNewestMergedBranchAtOneInstantIsTheOneRecordedLast(t *testing.T) {
+	t.Parallel()
+	f := open(t)
+	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	for _, id := range []model.BranchID{"br_z", "br_a"} {
+		b := f.branch(id, "dockhand/jq-1.8.1")
+		b.CreatedAt = at
+		require.NoError(t, f.update(t, func(tx store.Tx) error { return tx.AddBranch(b) }))
+		b.State, b.EndedAt = model.BranchMerged, at.Add(time.Hour)
+		require.NoError(t, f.update(t, func(tx store.Tx) error { return tx.UpdateBranch(b) }))
+	}
+	require.NoError(t, f.store.View(t.Context(), f.repo, func(r store.Reader) error {
+		got, err := r.MergedBranchNamed("dockhand/jq-1.8.1")
+		require.NoError(t, err)
+		require.Equal(t, model.BranchID("br_a"), got.ID)
+		return nil
+	}))
+}

@@ -99,6 +99,9 @@ type Options struct {
 	// (store.QuietUnderMigrationError). Nil checks nothing, as a test's
 	// store does.
 	Quiet func() ([]store.QuietProcess, error)
+	// Now is when a checkout is registered; time.Now where nil, as
+	// everywhere but a test that holds the clock (#393).
+	Now func() time.Time
 }
 
 // quietSchema is the latest schema whose migration waits for quiet, so a
@@ -477,7 +480,7 @@ FROM sessions s
 LEFT JOIN leases l ON l.repository_id=s.repository_id AND l.holder=s.id
 LEFT JOIN runs r ON r.repository_id=l.repository_id AND l.resource='run:'||r.id
 WHERE s.ended_at IS NULL AND s.kind<>'observer' AND s.heartbeat_at>=?
-ORDER BY s.started_at, s.id, r.number`, since)
+ORDER BY s.started_at, s.rowid, r.number`, since)
 	if err != nil {
 		return nil
 	}
@@ -829,7 +832,11 @@ func (s *Store) Register(ctx context.Context, commonDir string) (model.Repositor
 			return storageError(err)
 		}
 		id = model.RepositoryID(store.NewID("repo"))
-		_, err = t.conn.ExecContext(t.ctx, "INSERT INTO repositories(id, common_dir, created_at) VALUES(?,?,?)", id, commonDir, millis(time.Now()))
+		now := time.Now
+		if s.options.Now != nil {
+			now = s.options.Now
+		}
+		_, err = t.conn.ExecContext(t.ctx, "INSERT INTO repositories(id, common_dir, created_at) VALUES(?,?,?)", id, commonDir, millis(now()))
 		return storageError(err)
 	})
 	return id, err
@@ -839,7 +846,7 @@ func (s *Store) Register(ctx context.Context, commonDir string) (model.Repositor
 func (s *Store) Repositories(ctx context.Context) ([]string, error) {
 	var dirs []string
 	err := s.transaction(ctx, false, "", func(t *tx) error {
-		rows, err := t.conn.QueryContext(t.ctx, "SELECT common_dir FROM repositories ORDER BY created_at, id")
+		rows, err := t.conn.QueryContext(t.ctx, "SELECT common_dir FROM repositories ORDER BY created_at, rowid")
 		if err != nil {
 			return storageError(err)
 		}
