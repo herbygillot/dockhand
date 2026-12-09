@@ -33,6 +33,31 @@ func TestEquivalentNormalizesRelocatedWorkspaces(t *testing.T) {
 	require.NoError(t, Equivalent(unrooted, unrooted), "and compares equal to itself")
 }
 
+func TestEquivalentNormalizesSourceDateEpochInBuildArguments(t *testing.T) {
+	before := snapshot(map[string]macports.PortInfo{"main": {Name: "main", Version: "1", Options: map[string]string{
+		"dockhand.code": "unstable:source_date_epoch 1794238161",
+		"build.args":    `-ldflags "-X main.buildDate=1794238161"`,
+	}}})
+	after := snapshot(map[string]macports.PortInfo{"main": {Name: "main", Version: "1", Options: map[string]string{
+		"dockhand.code": "unstable:source_date_epoch 1795189127",
+		"build.args":    `-ldflags "-X main.buildDate=1795189127"`,
+	}}})
+	require.NoError(t, Equivalent(before, after), "a workspace's file times can change source_date_epoch")
+
+	changed := snapshot(map[string]macports.PortInfo{"main": {Name: "main", Version: "1", Options: map[string]string{
+		"dockhand.code": "unstable:source_date_epoch 1795189127",
+		"build.args":    `-ldflags "-X main.buildDate=1795189127 -tags unexpected"`,
+	}}})
+	require.ErrorContains(t, Equivalent(before, changed), "main.build.args changed", "unrelated build argument changes remain visible")
+
+	fetchChanged := snapshot(map[string]macports.PortInfo{"main": {Name: "main", Version: "1", Options: map[string]string{
+		"dockhand.code": "unstable:source_date_epoch 1795189127",
+		"build.args":    `-ldflags "-X main.buildDate=1795189127"`,
+		"distfiles":     "source-1795189127.tar.gz",
+	}}})
+	require.ErrorContains(t, Equivalent(before, fetchChanged), "main.distfiles changed", "the epoch isn't normalized in source options")
+}
+
 func TestRevisionAndChecksumsReportOnlyIntendedChanges(t *testing.T) {
 	before := snapshot(map[string]macports.PortInfo{
 		"main":  {Name: "main", Version: "1", Revision: 0, Options: map[string]string{"checksums": "sha256 aaaa"}},

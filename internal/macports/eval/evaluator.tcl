@@ -173,8 +173,9 @@ namespace eval ::dockhand {
     # makes of them (portutil.tcl's target_provides and variant), one of
     # every other procedure, the Portfile's and its PortGroups' own, one
     # of every option's value, and one of each patch it applies, as name
-    # and checksum pairs. Each is read with the evaluation's root written
-    # <source>, so two roots read alike.
+    # and checksum pairs, except the unstable source_date_epoch's raw value.
+    # Each is read with the evaluation's root written <source>, so two roots
+    # read alike.
     proc code_fingerprint {worker} {
         variable source_root
         variable base_root
@@ -205,7 +206,9 @@ namespace eval ::dockhand {
             if {[catch {$worker eval [list set ::$name]} value]} { set value "<unset>" }
             set value [string map $placeless $value]
             if {$name eq "source_date_epoch"} {
-                dict set code unstable:$name [checksum $value]
+                # Keep the actual epoch so fidelity can normalize the
+                # build arguments that expand it across workspace mtimes.
+                dict set code unstable:$name $value
                 continue
             }
             append values $name \n $value \n
