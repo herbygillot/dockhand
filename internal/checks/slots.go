@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -30,7 +31,8 @@ func (c *Service) Capacity(provider string) int {
 // checks keep to a provider's capacity as serve's do (the command UX
 // review's §9: the capacity governed serve alone). Where it waits, the
 // run's journal says so, once, with what fills each provider. A live
-// process that took the run meanwhile is a coord.HeldError.
+// process that took the run meanwhile is a coord.HeldError, and a run
+// that ended meanwhile, cancelled, is ErrRunEnded.
 func (c *Service) awaitSlot(ctx context.Context, session *coord.Session, id model.RunID) (model.Lease, error) {
 	run, err := c.run(ctx, id)
 	if err != nil {
@@ -68,12 +70,21 @@ func (c *Service) awaitSlot(ctx context.Context, session *coord.Session, id mode
 // foreground check counted other processes' alone, so a batch's checks
 // didn't count serve's, nor serve's a batch's (Codex's review of
 // 275125ff, finding 4). Where one is full, nothing is taken, and full
-// says what fills each.
+// says what fills each. A run that has ended is ErrRunEnded.
 func (c *Service) Reserve(ctx context.Context, session *coord.Session, run model.Run, needs []string) (model.Lease, Full, error) {
 	var lease model.Lease
 	var full Full
 	err := c.Store.Update(ctx, c.Repository, func(tx store.Tx) error {
-		var err error
+		// The run as it is now, before any capacity: one cancelled while
+		// it waited takes no slot, where a full provider kept its wait
+		// going until the slot cleared (#398).
+		now, err := tx.Run(run.ID)
+		if err != nil {
+			return err
+		}
+		if now.State.Terminal() {
+			return ErrRunEnded
+		}
 		if full, err = c.fullProviders(tx, session, run.ID, needs); err != nil || len(full) > 0 {
 			return err
 		}
@@ -82,6 +93,10 @@ func (c *Service) Reserve(ctx context.Context, session *coord.Session, run model
 	})
 	return lease, full, err
 }
+
+// ErrRunEnded is Reserve's refusal of a run that has ended, cancelled
+// while it waited for its slots: it takes none, and its wait is over.
+var ErrRunEnded = errors.New("the check has ended")
 
 // Full are the providers whose capacity is filled, each with the checks
 // filling it (Reserve).

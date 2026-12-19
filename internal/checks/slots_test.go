@@ -2,6 +2,7 @@ package checks
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -60,4 +61,50 @@ func TestServeSaysWhatAHeldCheckWaitsBehind(t *testing.T) {
 	c.Capacities = map[string]int{"command": 1}
 	require.NoError(t, c.SayHeld(t.Context(), s, waiting, Full{"command": {{run: other}}}))
 	require.Equal(t, waiting.Name()+" waits for a slot on command: providers.command.capacity is 1, and "+other.Name()+" is using it", said(waiting))
+}
+
+// A check waiting for a full provider's slot and cancelled meanwhile stops
+// waiting: the cancel ends it in the database at once, and the wait, which
+// read the run once and then looked only at the provider, went on until
+// the slot cleared (#398).
+func TestACheckCancelledWhileItWaitsForASlotStopsWaiting(t *testing.T) {
+	t.Parallel()
+	c := service(t)
+	c.Capacities = map[string]int{"command": 1}
+	// Another process holds the provider's one slot, and keeps it.
+	holding := c.queued(t, "jq-holding", model.Environment{Provider: "command"})
+	other := c.session(t)
+	require.NoError(t, c.Store.Update(t.Context(), c.Repository, func(tx store.Tx) error {
+		_, err := other.AcquireIn(tx, RunResource(holding.ID))
+		return err
+	}))
+	waiting := c.queued(t, "jq-waiting", model.Environment{Provider: "command"})
+	type seen struct {
+		run model.Run
+		err error
+	}
+	done := make(chan seen, 1)
+	seer := c.session(t)
+	go func() {
+		run, _, err := c.SeeThrough(t.Context(), seer, waiting.ID, nil)
+		done <- seen{run, err}
+	}()
+	require.Eventually(t, func() bool {
+		var found bool
+		err := c.Store.View(t.Context(), c.Repository, func(r store.Reader) error {
+			var err error
+			_, found, err = r.LatestRunEvent(waiting.ID, model.EventWaiting)
+			return err
+		})
+		return err == nil && found
+	}, 5*time.Second, c.Poll, "the check waits for the slot")
+	_, err := c.RequestCancel(t.Context(), c.session(t), waiting.ID)
+	require.NoError(t, err)
+	select {
+	case result := <-done:
+		require.NoError(t, result.err)
+		require.Equal(t, model.RunCanceled, result.run.State)
+	case <-time.After(10 * c.slotPoll()):
+		t.Fatal("the cancelled check still waits for the slot")
+	}
 }

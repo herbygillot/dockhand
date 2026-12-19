@@ -678,7 +678,9 @@ func (s *server) run(ctx context.Context, session *coord.Session, lease model.Le
 				continue
 			}
 			lease, full, err := service.Reserve(running, session, run, needs)
-			if held := new(coord.HeldError); errors.As(err, &held) {
+			// Another process took it, or it ended, cancelled, since the
+			// queue was read.
+			if held := new(coord.HeldError); errors.As(err, &held) || errors.Is(err, checks.ErrRunEnded) {
 				continue
 			}
 			if err != nil {

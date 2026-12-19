@@ -70,6 +70,11 @@ func (c *Service) SeeThrough(ctx context.Context, session *coord.Session, id mod
 		if lease, err = c.awaitSlot(ctx, session, id); err == nil {
 			run, err = c.DriveLeased(progress.Quiet(ctx), session, lease, id, false)
 		}
+		// Cancelled while it waited for a slot: it ended as it was.
+		if errors.Is(err, ErrRunEnded) {
+			run, err = c.run(ctx, id)
+			return run, nil, err
+		}
 		held := new(coord.HeldError)
 		if !errors.As(err, &held) {
 			return run, nil, err
