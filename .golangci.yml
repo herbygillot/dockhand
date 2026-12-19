@@ -47,3 +47,9 @@ linters:
         linters:
           - paralleltest
           - tparallel
+      # The detach tests hold a pipe open across exec, which another
+      # test's child would inherit, so they run alone (#396).
+      - path: ^internal/command/(host/detach_unix|serve/detach)_test\.go$
+        linters:
+          - paralleltest
+          - tparallel

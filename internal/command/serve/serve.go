@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -23,6 +22,7 @@ import (
 	"github.com/herbygillot/dockhand/internal/engine"
 	"github.com/herbygillot/dockhand/internal/macos"
 	"github.com/herbygillot/dockhand/internal/model"
+	"github.com/herbygillot/dockhand/internal/subprocess"
 	"github.com/herbygillot/dockhand/internal/term"
 )
 
@@ -363,12 +363,8 @@ func RewriteGitAgent(ctx context.Context, s *settings.Settings, args []string) (
 }
 
 // startDetached starts a program in a session of its own, which outlives
-// serve, and doesn't wait for it.
+// serve, with none of serve's descriptors, and doesn't wait for it (#396).
 func startDetached(command []string) error {
-	process := exec.Command(command[0], command[1:]...)
-	process.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := process.Start(); err != nil {
-		return err
-	}
-	return process.Process.Release()
+	_, err := subprocess.Detach(exec.Command(command[0], command[1:]...))
+	return err
 }

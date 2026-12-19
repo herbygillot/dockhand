@@ -6,9 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 
 	"github.com/herbygillot/dockhand/internal/engine"
+	"github.com/herbygillot/dockhand/internal/subprocess"
 )
 
 // startCleanup starts dockhand clean --automatic on the same checkout and
@@ -42,9 +42,14 @@ func drainArgs(options engine.Options) []string {
 	return append(args, options.ToolArgs()...)
 }
 
-// startDetached launches dockhand in a new session, logging beside its database.
+// dockhandExecutable is the dockhand a detached worker runs: this one,
+// but for a test's stand-in.
+var dockhandExecutable = os.Executable
+
+// startDetached launches dockhand in a new session, logging beside its
+// database, with no descriptor of this command's but its log (#396).
 func startDetached(options engine.Options, args []string, logName string) (int, error) {
-	executable, err := os.Executable()
+	executable, err := dockhandExecutable()
 	if err != nil {
 		return 0, err
 	}
@@ -56,10 +61,5 @@ func startDetached(options engine.Options, args []string, logName string) (int, 
 	command := exec.Command(executable, args...)
 	command.Env = options.Env
 	command.Stdout, command.Stderr = log, log
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := command.Start(); err != nil {
-		return 0, err
-	}
-	pid := command.Process.Pid
-	return pid, command.Process.Release()
+	return subprocess.Detach(command)
 }

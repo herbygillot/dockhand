@@ -58,6 +58,9 @@ var commandImports = map[string]string{
 	// counts it.
 	"internal/buildlog": "a log from the line a step of its build began on, for logs --port",
 	"internal/macports": "a variant spec read as MacPorts reads one, for check's --variants",
+	// The cleanup, the drain, and serve's launchctl reload outlive the
+	// command, started with none of its descriptors (#396).
+	"internal/subprocess": "Detach, which starts a worker that outlives the command",
 }
 
 const module = "github.com/herbygillot/dockhand/"
