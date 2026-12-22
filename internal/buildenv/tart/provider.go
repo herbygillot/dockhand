@@ -968,9 +968,11 @@ func (p *Provider) start(ctx context.Context, m machine, build buildenv.Build, i
 		return cloned, nil, nil, err
 	}
 	// The next start counts this VM once Tart lists it, which takes a
-	// moment; it waits that long at most.
+	// moment; it waits that long at most. A listing that fails doesn't
+	// end the wait: the next start would count the Mac without this VM
+	// (#411).
 	for range 30 {
-		if running, err := m.Running(ctx); err != nil || running > before {
+		if running, err := m.Running(ctx); err == nil && running > before {
 			break
 		}
 		select {

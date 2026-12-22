@@ -72,9 +72,13 @@ type fakeMac struct {
 	// countCauses, while any are left, why the next ones do, in order.
 	countCause  error
 	countCauses []error
-	events      []string
-	guest       *fakeGuest
-	run         *fakeRun
+	// afterStart and runningAfterStart, where set, replace countCauses
+	// and running when a VM starts: how the listings after it go.
+	afterStart        []error
+	runningAfterStart []int
+	events            []string
+	guest             *fakeGuest
+	run               *fakeRun
 	// version is Tart's; 2.41.1 when empty.
 	version string
 	// processes are the VMs' processes running, as VirtualMachines says.
@@ -177,6 +181,9 @@ func (m *fakeMac) Start(vm string, _ ...*os.File) (run, error) {
 	m.log("start " + vm)
 	m.mu.Lock()
 	m.processes = append(m.processes, 1000+len(m.processes))
+	if m.runningAfterStart != nil {
+		m.countCauses, m.running = m.afterStart, m.runningAfterStart
+	}
 	m.mu.Unlock()
 	if m.live {
 		m.mu.Lock()
@@ -1535,6 +1542,22 @@ func TestAMacThatCantBeCountedIsWaitedFor(t *testing.T) {
 
 // A check waiting for another check's start, which here waits for tart
 // list, ends when it is cancelled, not when that start does (#409).
+// A listing that fails right after a launch doesn't end the wait for the
+// VM to be listed: the next start would count the Mac without it (#411).
+func TestAStartWaitsThroughAFailedListingForItsVM(t *testing.T) {
+	t.Parallel()
+	mac := newMac(guestprogram.Results{State: "finished"})
+	mac.running = []int{0}
+	mac.afterStart = []error{errors.New("tart: fork/exec: resource temporarily unavailable")}
+	mac.runningAfterStart = []int{0, 1}
+	p := testProvider(mac)
+	_, _, _, err := p.start(t.Context(), mac, &fakeBuild{}, "dockhand-base-tahoe", "dockhand-check-1")
+	require.NoError(t, err)
+	mac.mu.Lock()
+	defer mac.mu.Unlock()
+	require.Equal(t, []int{1}, mac.running, "the start ended once its VM was listed, not at the failed listing")
+}
+
 func TestACheckWaitingBehindAStartCanBeCancelled(t *testing.T) {
 	t.Parallel()
 	stuck := newMac(guestprogram.Results{State: "finished"})
