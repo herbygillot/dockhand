@@ -97,13 +97,23 @@ func Sharing(before, sentinel macports.Snapshot, moved func(old, next macports.P
 }
 
 // ComparablePort normalizes a port for comparison: the revision is compared
-// separately, the port's code is left out, and the workspace root the
+// separately, the port's code is left out, source_date_epoch and its
+// expansions in build arguments are unstable, and the workspace root the
 // port was evaluated in is replaced so relocated snapshots compare equal.
 // An empty root, as a snapshot read back from a record has, leaves values
 // as they are.
 func ComparablePort(port macports.PortInfo, root string) macports.PortInfo {
 	port.Options = maps.Clone(port.Options)
 	delete(port.Options, "revision")
+	sourceDateEpoch := codeValue(port.Options[codeOption], "unstable:source_date_epoch")
+	delete(port.Options, "source_date_epoch")
+	if len(sourceDateEpoch) >= 9 {
+		if _, err := strconv.ParseInt(sourceDateEpoch, 10, 64); err == nil {
+			for _, option := range []string{"build.args", "build.pre_args"} {
+				port.Options[option] = strings.ReplaceAll(port.Options[option], sourceDateEpoch, "<source_date_epoch>")
+			}
+		}
+	}
 	// What's read for check --plan -v alone names ${workpath}, named for
 	// where the Portfile was evaluated, which no root replaced below
 	// reaches, as belowSource reaches only the source directory.
@@ -137,6 +147,16 @@ func ComparablePort(port macports.PortInfo, root string) macports.PortInfo {
 	return port
 }
 
+func codeValue(code, field string) string {
+	fields := strings.Fields(code)
+	for i := 0; i+1 < len(fields); i += 2 {
+		if fields[i] == field {
+			return fields[i+1]
+		}
+	}
+	return ""
+}
+
 // Compare lists the metadata differences between two normalized ports.
 func Compare(name string, old, next macports.PortInfo) []string {
 	var changed []string
@@ -158,9 +178,11 @@ func Changes(old, next macports.PortInfo, oldRoot, nextRoot string) []model.Fiel
 	return append(changes, codeChanges(old.Options[codeOption], next.Options[codeOption])...)
 }
 
-// codeOption is the evaluator's checksum of each of a port's hook and
-// variant bodies and of its other procedures, which no option shows: a
-// phase's body changed, a variant's, or a procedure the Portfile defines.
+// codeOption is the evaluator's name/value list for a port's hook and
+// variant bodies and its other procedures, which no option shows: a phase's
+// body changed, a variant's, or a procedure the Portfile defines. Its
+// unstable:source_date_epoch value is raw so ComparablePort can normalize
+// build arguments that expand it.
 const codeOption = "dockhand.code"
 
 // unstableCode starts the field of a part of a port's code known to move
@@ -174,7 +196,7 @@ const unstableCode = "code unstable:"
 // destroot-0, a variant's variant-<name>, the rest of its procedures'
 // together "procedures", every option's value together "options", a
 // patch it applies patch:<name>, and an option known to move without an
-// edit unstable:<name>.
+// edit unstable:<name>, whose value is kept as it was.
 func codeChanges(old, next string) []model.FieldChange {
 	pairs := func(value string) map[string]string {
 		fields := strings.Fields(value)

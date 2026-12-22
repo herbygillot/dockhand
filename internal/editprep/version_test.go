@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/herbygillot/dockhand/internal/editprep"
 	"github.com/herbygillot/dockhand/internal/forge"
@@ -182,6 +183,21 @@ func TestVersionPreparationUpdatesSourceAndChecksumsWithFidelity(t *testing.T) {
 		})
 	}
 }
+
+func TestVersionPreparationNormalizesSourceDateEpochInBuildArguments(t *testing.T) {
+	t.Parallel()
+	body := "fixture archive bytes"
+	service, request := versionFixture(t, "literal", `build.args -ldflags \"-X main.buildDate=${source_date_epoch}\"`+"\n", func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(1100 * time.Millisecond)
+		fmt.Fprint(w, body)
+	})
+
+	result, err := service.Prepare(yours(t), request)
+	require.NoError(t, err)
+	require.NotEmpty(t, result.PreparedTree)
+	require.Empty(t, result.Fidelity[len(result.Fidelity)-1].UnexpectedChanges)
+}
+
 func TestVersionPreparationRefusesCollateralChangesBeforeDownloading(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
