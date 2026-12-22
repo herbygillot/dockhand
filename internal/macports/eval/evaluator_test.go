@@ -793,6 +793,30 @@ func TestTheEvaluatorReportsThePortsCode(t *testing.T) {
 	require.Contains(t, names, "unstable:source_date_epoch")
 }
 
+// A Portfile that formats source_date_epoch into an option fidelity
+// compares only through the options checksum, as uv's build.env, has the
+// same code whenever its files were written: the epoch's default is one
+// fixed value (#394).
+func TestThePortsCodeDoesntMoveWithItsFilesTimes(t *testing.T) {
+	t.Parallel()
+	e := liveEvaluator(t)
+	tree := fixtureTree(t)
+	putFile(t, tree.Root(), "devel/dated/Portfile", "PortSystem 1.0\nname dated\nversion 1\nbuild.env-append SOURCE_DATE=[clock format ${source_date_epoch} -format {%Y-%m-%d %H:%M:%S} -gmt 1]\n")
+	targets, err := e.Resolve(t.Context(), tree, macports.Selection{Selector: "dated"})
+	require.NoError(t, err)
+	bound, err := tree.Select(targets[0])
+	require.NoError(t, err)
+	var codes []string
+	for _, when := range []time.Time{time.Unix(1700000000, 0), time.Unix(1800000000, 0)} {
+		require.NoError(t, os.Chtimes(filepath.Join(tree.Root(), "devel/dated/Portfile"), when, when))
+		snapshot, err := e.Evaluate(t.Context(), bound)
+		require.NoError(t, err)
+		codes = append(codes, snapshot.Ports["dated"].Options["dockhand.code"])
+	}
+	require.NotEmpty(t, codes[0])
+	require.Equal(t, codes[0], codes[1])
+}
+
 // Each lint fix says whether it changes what a Portfile evaluates to, and
 // what's kept of an evaluation of the files before rests on that: here
 // the evaluator itself says, for a modeline, whitespace on command lines,

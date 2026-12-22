@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/herbygillot/dockhand/internal/editprep"
 	"github.com/herbygillot/dockhand/internal/forge"
@@ -182,6 +183,40 @@ func TestVersionPreparationUpdatesSourceAndChecksumsWithFidelity(t *testing.T) {
 		})
 	}
 }
+
+// An update of a port that stamps a build date from source_date_epoch
+// goes: Base's default is the newest modification time of the port's
+// files, which each workspace dockhand writes has its own, so fidelity
+// said build.args changed and refused syft (#394, Link Dupont's report and
+// test, PR #395). Every evaluation gives the default one fixed value, so
+// the epoch raw, as syft's, or formatted, as cloudflared's in build.args,
+// reads alike across workspaces written at different times; both cases
+// fail without it. uv's build.env isn't an option fidelity reads by name,
+// so its case passes either way and stays as a guard: the options
+// checksum it moves is tested in the evaluator
+// (TestThePortsCodeDoesntMoveWithItsFilesTimes).
+func TestVersionPreparationNormalizesSourceDateEpochInBuildArguments(t *testing.T) {
+	t.Parallel()
+	for name, extra := range map[string]string{
+		"raw, in build.args":       `build.args -ldflags \"-X main.buildDate=${source_date_epoch}\"` + "\n",
+		"formatted, in build.args": `set build_time [clock format ${source_date_epoch} -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]` + "\n" + `build.args -ldflags \"-X main.buildTime=${build_time}\"` + "\n",
+		"formatted, in build.env":  `build.env-append SOURCE_DATE=[clock format ${source_date_epoch} -format "%Y-%m-%d %H:%M:%S" -gmt 1]` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			body := "fixture archive bytes"
+			service, request := versionFixture(t, "literal", extra, func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(1100 * time.Millisecond)
+				fmt.Fprint(w, body)
+			})
+			result, err := service.Prepare(yours(t), request)
+			require.NoError(t, err)
+			require.NotEmpty(t, result.PreparedTree)
+			require.Empty(t, result.Fidelity[len(result.Fidelity)-1].UnexpectedChanges)
+		})
+	}
+}
+
 func TestVersionPreparationRefusesCollateralChangesBeforeDownloading(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

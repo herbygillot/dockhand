@@ -749,6 +749,24 @@ namespace eval ::dockhand {
                 proc loaded {cmd code result op} {
                     variable outright
                     guard [dict keys $outright]
+                    # source_date_epoch's default is one fixed value, the
+                    # epoch's first second, a date that reads as no real
+                    # one: Base's is the newest modification time of the
+                    # port's files, which each workspace dockhand writes
+                    # has its own, so two evaluations of one Portfile
+                    # disagreed wherever it used the epoch, raw or
+                    # formatted, and fidelity refused syft's update (#394).
+                    # An evaluation builds nothing; a build computes its
+                    # own. A Portfile that sets it keeps its value, and
+                    # one that registers a default of its own, as a
+                    # PortGroup can, keeps that through a later
+                    # PortSystem: only Base's default is replaced.
+                    if {[llength [info commands ::default]] && [llength [info commands ::source_date_epoch]]
+                        && [info exists ::options::option_defaults]
+                        && [dict exists $::options::option_defaults source_date_epoch]
+                        && [string match {*get_source_date_epoch*} [dict get $::options::option_defaults source_date_epoch]]} {
+                        default source_date_epoch 0
+                    }
                     variable record_paths
                     if {[llength [info commands ::makeuserproc]] && ![llength [trace info execution ::makeuserproc]]} {
                         trace add execution ::makeuserproc enter ::dockhand_dispatcher::hooked

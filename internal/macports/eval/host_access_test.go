@@ -165,16 +165,16 @@ func TestTheDispatcherCountsEveryCallByItsSource(t *testing.T) {
 	require.True(t, got.Ports["ledger"].HostAccess, "the host read is still an event")
 }
 
-// Base's own reading of when a port last changed, source_date_epoch's
-// default, first asks git whether the port's directory is in a work tree,
-// which in the captured tree, a snapshot with no .git, is answered as git
-// answers there, without a process, so base takes the files' modification
-// times, as in the Mac's own context; and formatting the time reads Tcl's
-// clock in UTC, not the Mac's zone. syft reads it in its build arguments,
-// uv and cloudflared format it, and each update refused as reading the
-// host (Link Dupont's report on macports-dev). The same question of a
-// directory outside the tree is still the host's.
-func TestSourceDateEpochIsReadFromTheCapturedTree(t *testing.T) {
+// source_date_epoch's default is one fixed value in every evaluation, the
+// epoch's first second, whatever the files' times and whatever context:
+// Base's own reading, the newest modification time among the port's files,
+// moved with each workspace dockhand wrote, so fidelity refused syft's
+// update (#394), and it asked git whether the port's directory was in a
+// work tree (Link Dupont's report on macports-dev). Formatting it reads
+// Tcl's clock in UTC, not the Mac's zone. The same question of git about
+// a directory outside the tree, asked by the Portfile, is still the
+// host's.
+func TestSourceDateEpochIsOneFixedValue(t *testing.T) {
 	t.Parallel()
 	e := liveEvaluator(t)
 	tree := fixtureTree(t)
@@ -185,51 +185,37 @@ func TestSourceDateEpochIsReadFromTheCapturedTree(t *testing.T) {
 	require.NoError(t, os.Chtimes(filepath.Join(tree.Root(), "devel/host/Portfile"), when, when))
 	bound, err := tree.Select(model.Target{Name: "host", Portfile: "devel/host/Portfile"})
 	require.NoError(t, err)
-	got, err := observeForVerdict(t, e, bound, macports.ObservationRequest{Platform: model.Platform{OS: "darwin", Version: "16", Architecture: "x86_64"}, Declarations: true})
+	modelled, err := observeForVerdict(t, e, bound, macports.ObservationRequest{Platform: model.Platform{OS: "darwin", Version: "16", Architecture: "x86_64"}, Declarations: true})
 	require.NoError(t, err)
-	require.False(t, hostState(t, got.Ports["host"], contents), "%v", got.Ports["host"].Problems)
-	require.Equal(t, "host-1700000000-2023-11-14T22:13:20Z.tar.gz", got.Snapshot.Ports["host"].Options["distfiles"], "the Portfile's time, in UTC")
+	require.False(t, hostState(t, modelled.Ports["host"], contents), "%v", modelled.Ports["host"].Problems)
+	require.Equal(t, "host-0-1970-01-01T00:00:00Z.tar.gz", modelled.Snapshot.Ports["host"].Options["distfiles"], "the fixed value, in UTC, not the Portfile's time")
+	native, err := observeForVerdict(t, e, bound, macports.ObservationRequest{Declarations: true})
+	require.NoError(t, err)
+	require.Equal(t, modelled.Snapshot.Ports["host"].Options["distfiles"], native.Snapshot.Ports["host"].Options["distfiles"], "the same in the Mac's own context")
+	for _, observed := range []macports.Observation{native, modelled} {
+		for _, entry := range observed.Ports["host"].Ledger {
+			require.NotEqual(t, "git", entry.Subject, "Base's lookup of git isn't made: %+v", entry)
+		}
+	}
+
+	// A Portfile that sets it keeps its value.
+	putFile(t, tree.Root(), "devel/host/Portfile", "PortSystem 1.0\nname host\nversion 1\nsource_date_epoch 1700000000\ndistfiles host-${source_date_epoch}.tar.gz\n")
+	got, err := observeForVerdict(t, e, bound, macports.ObservationRequest{Declarations: true})
+	require.NoError(t, err)
+	require.Equal(t, "host-1700000000.tar.gz", got.Snapshot.Ports["host"].Options["distfiles"])
+
+	// So does a default of its own, as a PortGroup registers, through a
+	// second PortSystem: only Base's is replaced (Codex's read of #394).
+	putFile(t, tree.Root(), "devel/host/Portfile", "PortSystem 1.0\nname host\nversion 1\ndefault source_date_epoch 1600000000\nPortSystem 1.0\ndistfiles host-${source_date_epoch}.tar.gz\n")
+	got, err = observeForVerdict(t, e, bound, macports.ObservationRequest{Declarations: true})
+	require.NoError(t, err)
+	require.Equal(t, "host-1600000000.tar.gz", got.Snapshot.Ports["host"].Options["distfiles"])
 
 	// The same question of a directory outside the captured tree.
 	putFile(t, tree.Root(), "devel/host/Portfile", "PortSystem 1.0\nname host\nversion 1\ncatch {exec git -c safe.directory=* -C "+t.TempDir()+" rev-parse --is-inside-work-tree}\n")
 	got, err = observeForVerdict(t, e, bound, macports.ObservationRequest{Platform: model.Platform{OS: "darwin", Version: "16", Architecture: "x86_64"}, Declarations: true})
 	require.NoError(t, err)
 	require.True(t, got.Ports["host"].ModeledHostAccess, "a directory outside the captured tree is the host's")
-}
-
-// Base's source_date_epoch over the captured tree is the same with git
-// found, and asked whether the tree is a work tree, as with git not found:
-// the claim that lets the verdict explain the closed lookup of git Base's
-// get_source_date_epoch makes in a modelled context (architecture's call
-// on #110's finding 1). The Mac's own context finds git and asks it, which
-// the model answers as git does of a snapshot with no .git; the modelled
-// one finds no git. Should a later Base make the two differ, this fails,
-// and the explanation goes with it.
-func TestSourceDateEpochIsTheSameWithGitAndWithout(t *testing.T) {
-	t.Parallel()
-	e := liveEvaluator(t)
-	tree := fixtureTree(t)
-	putFile(t, tree.Root(), "devel/host/Portfile", "PortSystem 1.0\nname host\nversion 1\ndistfiles host-${source_date_epoch}.tar.gz\n")
-	when := time.Unix(1700000000, 0)
-	require.NoError(t, os.Chtimes(filepath.Join(tree.Root(), "devel/host/Portfile"), when, when))
-	bound, err := tree.Select(model.Target{Name: "host", Portfile: "devel/host/Portfile"})
-	require.NoError(t, err)
-	native, err := observeForVerdict(t, e, bound, macports.ObservationRequest{Declarations: true})
-	require.NoError(t, err)
-	modelled, err := observeForVerdict(t, e, bound, macports.ObservationRequest{Platform: model.Platform{OS: "darwin", Version: "16", Architecture: "x86_64"}, Declarations: true})
-	require.NoError(t, err)
-	asked := func(observed macports.Observation, command, source string) bool {
-		for _, entry := range observed.Ports["host"].Ledger {
-			if entry.Command == command && entry.Source == source && entry.Subject == "git" {
-				return true
-			}
-		}
-		return false
-	}
-	require.True(t, asked(native, "exec", "table"), "the Mac's own context found git and asked it, answered as of a snapshot: %+v", native.Ports["host"].Ledger)
-	require.True(t, asked(modelled, "findBinary", "closed"), "the modelled one found no git: %+v", modelled.Ports["host"].Ledger)
-	require.Equal(t, "host-1700000000.tar.gz", native.Snapshot.Ports["host"].Options["distfiles"])
-	require.Equal(t, native.Snapshot.Ports["host"].Options["distfiles"], modelled.Snapshot.Ports["host"].Options["distfiles"])
 }
 
 // A Portfile's own lookup of git that a fetch value rests on stays host

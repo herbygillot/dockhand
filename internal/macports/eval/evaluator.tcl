@@ -194,9 +194,9 @@ namespace eval ::dockhand {
         # port's build directory, which is named for where it was
         # evaluated, written <build>: the options dockhand reads are
         # compared by name, so this says any other moved. A value known
-        # to move without an edit is its own, unstable: source_date_epoch
-        # is the Portfile's modification time, which is when the
-        # evaluation's files were written.
+        # to move without an edit is its own, unstable: source_date_epoch,
+        # whose default every evaluation now gives one fixed value (#394),
+        # so it moves only where a Portfile sets it.
         set placeless [placeholders $worker 1]
         set values {}
         foreach name [lsort [$worker eval {interp aliases {}}]] {
