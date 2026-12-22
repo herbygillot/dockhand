@@ -68,11 +68,13 @@ type fakeMac struct {
 	// countErrs is how many counts fail before one answers, as tart list
 	// timing out does; -1 fails every one.
 	countErrs int
-	// countCause is why each count fails, a timeout where nil.
-	countCause error
-	events     []string
-	guest      *fakeGuest
-	run        *fakeRun
+	// countCause is why each count fails, a timeout where nil;
+	// countCauses, while any are left, why the next ones do, in order.
+	countCause  error
+	countCauses []error
+	events      []string
+	guest       *fakeGuest
+	run         *fakeRun
 	// version is Tart's; 2.41.1 when empty.
 	version string
 	// processes are the VMs' processes running, as VirtualMachines says.
@@ -127,6 +129,11 @@ func (m *fakeMac) Details(context.Context) ([]tartvm.Image, error) {
 func (m *fakeMac) Running(context.Context) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(m.countCauses) > 0 {
+		cause := m.countCauses[0]
+		m.countCauses = m.countCauses[1:]
+		return 0, cause
+	}
 	if m.countErrs != 0 {
 		m.countErrs = max(m.countErrs-1, -1)
 		if m.countCause != nil {
@@ -1505,6 +1512,16 @@ func TestAMacThatCantBeCountedIsWaitedFor(t *testing.T) {
 	require.ErrorIs(t, err, buildenv.ErrNeedsAttention, "tried once, not again")
 	require.ErrorContains(t, err, "tart list couldn't count the Mac's VMs")
 	require.ErrorContains(t, err, "tart list timed out")
+
+	// A listing that fails another way says so again while it waits.
+	changing := newMac(guestprogram.Results{State: "finished"})
+	timedOut := fmt.Errorf("%w after 2m0s; VM status is unknown", tartvm.ErrListingTimedOut)
+	changing.countCauses = []error{timedOut, timedOut, errors.New("tart: fork/exec: resource temporarily unavailable")}
+	build = &fakeBuild{}
+	require.NoError(t, testProvider(changing).Execute(t.Context(), tartJob(t, 1), build))
+	waits = slices.DeleteFunc(slices.Clone(build.progress), func(line string) bool { return !strings.HasPrefix(line, "waiting for tart list") })
+	require.Equal(t, []string{"waiting for tart list to count the Mac's VMs: tart: tart list timed out after 2m0s; VM status is unknown",
+		"waiting for tart list to count the Mac's VMs: tart: fork/exec: resource temporarily unavailable"}, waits)
 
 	// Tart that can't be run isn't waited for.
 	missing := newMac(guestprogram.Results{State: "finished"})

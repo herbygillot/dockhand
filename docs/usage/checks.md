@@ -454,8 +454,8 @@ check's lease, saying so: `removed Tart clone dockhand-check-…, left by
 check-812: its check is no longer running`. A VM whose check a live dockhand
 drives, one kept for `dockhand shell`, one no check of this checkout made, and
 your own VMs are left, and the wait goes on. Where `tart list` can't count the
-Mac's VMs, as when it times out, the check waits for it too, saying so once,
-and looks again less often the longer it waits; that costs none of its
+Mac's VMs, as when it times out, the check waits for it too, saying so with
+the listing's error, and again when that error changes, and looks again less often the longer it waits; that costs none of its
 attempts. A count still failing after an hour ends the check's environment
 once, naming `tart list`, with no other attempt; a `tart` that can't be run
 at all, not found or not executable, ends it at once. `logs` says when a check was

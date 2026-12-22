@@ -1073,6 +1073,7 @@ func (p *Provider) count(ctx context.Context, m machine, build buildenv.Build) (
 		limit = time.Hour
 	}
 	var since time.Time
+	last := ""
 	interval := p.poll()
 	for {
 		running, err := m.Running(ctx)
@@ -1090,9 +1091,14 @@ func (p *Provider) count(ctx context.Context, m machine, build buildenv.Build) (
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOEXEC) {
 			return 0, buildenv.NeedsAttention("counting the Mac's running VMs: %w", err)
 		}
+		// The wait is said once, and again whenever the listing fails
+		// another way, so a persistent odd failure shows while it waits.
 		if since.IsZero() {
 			since = time.Now()
-			build.Waiting(fmt.Sprintf("waiting for tart list to count the Mac's VMs: %v", err))
+		}
+		if said := fmt.Sprintf("waiting for tart list to count the Mac's VMs: %v", err); said != last {
+			build.Waiting(said)
+			last = said
 		}
 		// The limit bounds the wait: the last look is made at it, not a
 		// full interval past it.
