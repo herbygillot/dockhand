@@ -55,16 +55,20 @@ func DetachedLeavesNoDescriptor(t *testing.T, worker Worker, start func() (int, 
 		_, err := io.ReadAll(r)
 		eof <- err
 	}()
+	// The wait is shorter than the worker's sleep, so a worker holding the
+	// pipe for its life fails here rather than closing it on exit.
 	select {
 	case err := <-eof:
 		require.NoError(t, err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("the pipe stayed open after the command returned: the detached worker holds a descriptor it was started with")
 	}
+	// This wait is generous: under the gate's load a worker took past 5s
+	// to start.
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(worker.Started)
 		return err == nil
-	}, 5*time.Second, 20*time.Millisecond, "the worker ran")
+	}, 30*time.Second, 20*time.Millisecond, "the worker ran")
 	if pid > 0 {
 		require.NoError(t, syscall.Kill(pid, 0), "the worker still runs")
 		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
