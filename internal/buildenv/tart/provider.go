@@ -97,6 +97,9 @@ type Provider struct {
 	StallTimeout time.Duration
 	// Poll is how often a guest's results are read, 10 seconds when zero.
 	Poll time.Duration
+	// CountWait bounds how long a check waits for Tart to count the Mac's
+	// VMs, an hour when zero (#405).
+	CountWait time.Duration
 	// KeepFailed keeps a clone a target failed in, stopped, for dockhand
 	// shell, as Plan.Keep keeps any (providers.tart.keep_failed).
 	KeepFailed bool
@@ -1009,9 +1012,9 @@ func (p *Provider) Parallel() int { return 2 }
 func (p *Provider) slot(ctx context.Context, m machine, build buildenv.Build) (int, error) {
 	told, troubled := false, false
 	for {
-		running, err := m.Running(ctx)
+		running, err := p.count(ctx, m, build)
 		if err != nil {
-			return 0, p.trouble(ctx, "counting the Mac's running VMs", err)
+			return 0, err
 		}
 		if running < 2 {
 			return running, nil
@@ -1040,6 +1043,46 @@ func (p *Provider) slot(ctx context.Context, m machine, build buildenv.Build) (i
 			return 0, ctx.Err()
 		case <-time.After(3 * p.poll()):
 		}
+	}
+}
+
+// count is how many VMs the Mac runs, waited for where Tart can't say: a
+// listing that fails is a wait, said once, and asked again at a growing
+// interval, spending no attempt, where for some hours tart list timed
+// out and every queued check failed each environment three times over
+// (field testing's note 102, #405). One that fails past CountWait fails
+// once, naming tart list, and isn't tried again.
+func (p *Provider) count(ctx context.Context, m machine, build buildenv.Build) (int, error) {
+	limit := p.CountWait
+	if limit <= 0 {
+		limit = time.Hour
+	}
+	var since time.Time
+	interval := p.poll()
+	for {
+		running, err := m.Running(ctx)
+		if err == nil {
+			return running, nil
+		}
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		if since.IsZero() {
+			since = time.Now()
+			build.Waiting(fmt.Sprintf("waiting for tart list to count the Mac's VMs: %v", err))
+		}
+		// The limit bounds the wait: the last look is made at it, not a
+		// full interval past it.
+		left := limit - time.Since(since)
+		if left <= 0 {
+			return 0, buildenv.NotTriedAgain("tart list couldn't count the Mac's VMs for %s: %w", prose.Age(limit), err)
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(min(interval, left)):
+		}
+		interval = min(2*interval, 30*p.poll())
 	}
 }
 

@@ -65,9 +65,12 @@ type fakeMac struct {
 	// versionErr and listErr a version or a listing.
 	stopErr, deleteErr, versionErr, listErr error
 	running                                 []int // counts Running reports, one per call, the last repeating
-	events                                  []string
-	guest                                   *fakeGuest
-	run                                     *fakeRun
+	// countErrs is how many counts fail before one answers, as tart list
+	// timing out does; -1 fails every one.
+	countErrs int
+	events    []string
+	guest     *fakeGuest
+	run       *fakeRun
 	// version is Tart's; 2.41.1 when empty.
 	version string
 	// processes are the VMs' processes running, as VirtualMachines says.
@@ -122,6 +125,10 @@ func (m *fakeMac) Details(context.Context) ([]tartvm.Image, error) {
 func (m *fakeMac) Running(context.Context) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.countErrs != 0 {
+		m.countErrs = max(m.countErrs-1, -1)
+		return 0, errors.New("tart: tart list timed out after 2m0s; VM status is unknown")
+	}
 	if m.live {
 		return m.base + m.up, nil
 	}
@@ -1469,4 +1476,28 @@ func TestAWaitAsksEachTimeItCountsAndNeverFailsOnIt(t *testing.T) {
 	build = &reclaimingBuild{fakeBuild: &fakeBuild{}}
 	require.NoError(t, testProvider(mac).Execute(t.Context(), tartJob(t, 1), build))
 	require.Empty(t, build.asked)
+}
+
+// A Mac whose VMs can't be counted is waited for, not an attempt spent:
+// for some hours tart list timed out, and every queued check failed each
+// environment three times over and ended without a build (field testing's
+// note 102, #405). The wait is said once; one that outlasts its limit
+// fails once, naming tart list, and isn't tried again.
+func TestAMacThatCantBeCountedIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	mac := newMac(guestprogram.Results{State: "finished"})
+	mac.countErrs = 3
+	build := &fakeBuild{}
+	require.NoError(t, testProvider(mac).Execute(t.Context(), tartJob(t, 1), build))
+	waits := slices.DeleteFunc(slices.Clone(build.progress), func(line string) bool { return !strings.HasPrefix(line, "waiting for tart list") })
+	require.Equal(t, []string{"waiting for tart list to count the Mac's VMs: tart: tart list timed out after 2m0s; VM status is unknown"}, waits)
+
+	stuck := newMac(guestprogram.Results{State: "finished"})
+	stuck.countErrs = -1
+	p := testProvider(stuck)
+	p.CountWait = 20 * time.Millisecond
+	err := p.Execute(t.Context(), tartJob(t, 1), &fakeBuild{})
+	require.ErrorIs(t, err, buildenv.ErrNeedsAttention, "tried once, not again")
+	require.ErrorContains(t, err, "tart list couldn't count the Mac's VMs")
+	require.ErrorContains(t, err, "tart list timed out")
 }
