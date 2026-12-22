@@ -1515,3 +1515,33 @@ func TestAMacThatCantBeCountedIsWaitedFor(t *testing.T) {
 	require.ErrorIs(t, err, buildenv.ErrNeedsAttention)
 	require.ErrorIs(t, err, exec.ErrNotFound)
 }
+
+// A check waiting for another check's start, which here waits for tart
+// list, ends when it is cancelled, not when that start does (#409).
+func TestACheckWaitingBehindAStartCanBeCancelled(t *testing.T) {
+	t.Parallel()
+	stuck := newMac(guestprogram.Results{State: "finished"})
+	stuck.countErrs = -1
+	p := testProvider(stuck)
+	p.CountWait = time.Hour
+	first, stop := context.WithCancel(t.Context())
+	held := make(chan error, 1)
+	go func() { held <- p.Execute(first, tartJob(t, 1), &fakeBuild{}) }()
+	t.Cleanup(func() {
+		stop()
+		<-held
+	})
+	require.Eventually(t, func() bool { return len(p.startLock()) == 1 }, 5*time.Second, time.Millisecond, "the first start holds the lock")
+
+	second, cancel := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() { ended <- p.Execute(second, tartJob(t, 2), &fakeBuild{}) }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-ended:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancelled check waited for the other's start")
+	}
+}

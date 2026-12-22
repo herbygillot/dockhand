@@ -121,8 +121,11 @@ type Provider struct {
 	assembling sync.Mutex
 	// host is this Mac's Darwin release; the kernel's when zero.
 	host int
-	// starting lets one clone start at a time (start).
-	starting sync.Mutex
+	// starting lets one clone start at a time (start), a lock a check
+	// waiting for it lets go of when cancelled (#409); made once
+	// (startLock).
+	starting     chan struct{}
+	startingOnce sync.Once
 	// hostMacPorts is this Mac's MacPorts version, read once for the
 	// provider's life (hostVersion); macPorts set beforehand stands in for
 	// it in tests.
@@ -928,8 +931,12 @@ func (p *Provider) sweep(ctx context.Context, m machine, prefix string, attempt 
 // slot free before either's VM runs. It says whether it cloned, for the
 // caller to delete what it made.
 func (p *Provider) start(ctx context.Context, m machine, build buildenv.Build, image, vm string) (cloned bool, started run, vms []int, err error) {
-	p.starting.Lock()
-	defer p.starting.Unlock()
+	select {
+	case p.startLock() <- struct{}{}:
+	case <-ctx.Done():
+		return false, nil, nil, ctx.Err()
+	}
+	defer func() { <-p.startLock() }()
 	before, err := p.slot(ctx, m, build)
 	if err != nil {
 		return false, nil, nil, err
@@ -979,6 +986,12 @@ func (p *Provider) start(ctx context.Context, m machine, build buildenv.Build, i
 		}
 	}
 	return true, started, vms, nil
+}
+
+// startLock is the lock start takes, held while it holds a value.
+func (p *Provider) startLock() chan struct{} {
+	p.startingOnce.Do(func() { p.starting = make(chan struct{}, 1) })
+	return p.starting
 }
 
 // launchNote is what an attempt notes before it clones, in the form Stop
