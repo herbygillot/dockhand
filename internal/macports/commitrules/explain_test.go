@@ -15,7 +15,7 @@ import (
 // a rule that exists.
 func TestEveryRuleIsExplained(t *testing.T) {
 	findings := CheckCommits([]Commit{
-		{ID: "a", Message: "update\n\n" + strings.Repeat("x", 80) + "\nsee #71234\n", Ports: []string{"jq"}},
+		{ID: "a", Message: "update\n\n" + strings.Repeat("words ", 15) + "\nsee #71234\n", Ports: []string{"jq"}},
 		{ID: "b", Message: "jq: fix checksums\n", Ports: []string{"jq"}},
 		{ID: "c", Message: "jq: " + strings.Repeat("y", 70) + "\n", Ports: []string{"jq"}, Merge: true},
 		{ID: "d", Message: "jq: fix\n", Ports: []string{"jq"}},

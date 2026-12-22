@@ -157,7 +157,7 @@ func CheckCommits(commits []Commit) []Finding {
 			// holding "://" was spared (the exiv2 session's notes, 2026-10-21:
 			// a 79-character line beside a URL wasn't flagged).
 			trimmed := strings.TrimSpace(line)
-			if utf8.RuneCountInString(line) > MaxBody && !longURL.MatchString(trimmed) && !urlTrailer.MatchString(trimmed) {
+			if utf8.RuneCountInString(line) > MaxBody && !unbreakable(trimmed) {
 				add("body-wrap", Warning, "body has lines over %d characters", MaxBody)
 				break
 			}
@@ -576,7 +576,8 @@ func optionValue(info macports.PortInfo, option string) (string, bool) {
 
 // Wrap is a body dockhand writes, wrapped as body-wrap asks: each line
 // over MaxBody is broken between words, but for one the rule lets run
-// long, a URL alone or a trailer whose value ends in one. A list item's
+// long (unbreakable): a URL alone, a trailer whose value ends in one, or
+// one word. A list item's
 // continuation lines are indented under its text. A tidy commit's
 // "declare" body ran its evidence on one line each, and submit flagged
 // dockhand's own commit (field testing's note 108, #404).
@@ -585,7 +586,7 @@ func Wrap(body string) string {
 	var wrapped []string
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if utf8.RuneCountInString(line) <= MaxBody || longURL.MatchString(trimmed) || urlTrailer.MatchString(trimmed) {
+		if utf8.RuneCountInString(line) <= MaxBody || unbreakable(trimmed) {
 			wrapped = append(wrapped, line)
 			continue
 		}
@@ -608,3 +609,11 @@ func Wrap(body string) string {
 
 // listMarker is a list item's marker and the space after it: "- ", "* ".
 var listMarker = regexp.MustCompile(`^[-*]\s+`)
+
+// unbreakable is a line body-wrap lets run long, since no wrapping
+// shortens it: a URL alone, a trailer whose value ends in one, or one
+// word with no space in it, as a long release asset's name, which nobody
+// can wrap (#404).
+func unbreakable(line string) bool {
+	return longURL.MatchString(line) || urlTrailer.MatchString(line) || len(strings.Fields(listMarker.ReplaceAllString(line, ""))) == 1
+}

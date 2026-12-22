@@ -293,3 +293,18 @@ func TestWrapWrapsWhatBodyWrapFlags(t *testing.T) {
 		require.True(t, strings.HasPrefix(line, "\t"), "a tab's indent is kept: %q", line)
 	}
 }
+
+// A line that is one word, as a long release asset's name, can't be
+// wrapped by anyone: body-wrap lets it run long, and Wrap leaves it
+// (#404).
+func TestAOneWordLineIsLeftLong(t *testing.T) {
+	t.Parallel()
+	asset := "nushell-0.118.0-aarch64-apple-darwin-with-every-plugin-and-submodule-vendored.tar.gz"
+	body := "Fetches release 0.118.0's\n" + asset + "\ninstead of a Git checkout."
+	require.Equal(t, body, Wrap(body))
+	require.Empty(t, CheckCommits([]Commit{{ID: "abc1234", Message: "nushell: update to 0.118.0\n\n" + body + "\n"}}))
+	wrapped := Wrap("Fetches release 0.118.0's " + asset + " instead of a Git checkout.")
+	require.Contains(t, strings.Split(wrapped, "\n"), asset, "the word on a line of its own")
+	require.Equal(t, "- "+asset, Wrap("- "+asset), "a list item of one word too")
+	require.Empty(t, CheckCommits([]Commit{{ID: "abc1234", Message: "nushell: update to 0.118.0\n\n" + wrapped + "\n"}}))
+}

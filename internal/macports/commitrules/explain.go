@@ -58,7 +58,7 @@ var explanations = []Explanation{
 		Sources: []Source{guidelines, quoted(template, "followed our Commit Message Guidelines?")}},
 	{Code: "subject-length", Severity: Warning, Rule: "A subject is kept to 60 characters; the guidelines ask for about 50 to 55.",
 		Sources: []Source{guidelines}},
-	{Code: "body-wrap", Severity: Warning, Rule: "A message's body wraps at 72 characters. A line that is only a URL, or a trailer whose value ends in a URL, such as Closes: with a ticket's, may run longer; a sentence holding a URL wraps.",
+	{Code: "body-wrap", Severity: Warning, Rule: "A message's body wraps at 72 characters. A line that is only a URL, a trailer whose value ends in a URL, such as Closes: with a ticket's, or a single word with no space in it, such as a long file name, may run longer, since no wrapping shortens it; a sentence holding a URL wraps.",
 		Sources: []Source{guidelines}},
 	{Code: "ticket-url", Severity: Warning, Rule: "A Trac ticket is cited by its full URL, such as Closes: https://trac.macports.org/ticket/71234, not as #71234, which GitHub would take for a pull request.",
 		Sources: []Source{quoted(template, "referenced existing tickets on Trac with full URL in commit message?"), guidelines}},
