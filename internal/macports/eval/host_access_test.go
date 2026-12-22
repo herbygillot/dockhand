@@ -211,6 +211,15 @@ func TestSourceDateEpochIsOneFixedValue(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "host-1600000000.tar.gz", got.Snapshot.Ports["host"].Options["distfiles"])
 
+	// A Base before 2.10.0 keeps its defaults in an array, not a dict:
+	// there the load hook leaves Base's own default rather than failing
+	// every evaluation (architecture's read of #394's fix). The hook is
+	// run while the defaults are an array, as such a Base has them.
+	putFile(t, tree.Root(), "devel/host/Portfile", "PortSystem 1.0\nname host\nversion 1\nset saved $::options::option_defaults\nunset ::options::option_defaults\narray set ::options::option_defaults {}\nset failed [catch {::dockhand_dispatcher::loaded PortSystem 0 {} leave} said]\nunset ::options::option_defaults\nset ::options::option_defaults $saved\ndistfiles host-$failed.tar.gz\n")
+	got, err = observeForVerdict(t, e, bound, macports.ObservationRequest{Declarations: true})
+	require.NoError(t, err)
+	require.Equal(t, "host-0.tar.gz", got.Snapshot.Ports["host"].Options["distfiles"], "the load hook doesn't fail: %v", got.Ports["host"].Problems)
+
 	// The same question of a directory outside the captured tree.
 	putFile(t, tree.Root(), "devel/host/Portfile", "PortSystem 1.0\nname host\nversion 1\ncatch {exec git -c safe.directory=* -C "+t.TempDir()+" rev-parse --is-inside-work-tree}\n")
 	got, err = observeForVerdict(t, e, bound, macports.ObservationRequest{Platform: model.Platform{OS: "darwin", Version: "16", Architecture: "x86_64"}, Declarations: true})

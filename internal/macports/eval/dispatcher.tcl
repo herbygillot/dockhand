@@ -760,9 +760,12 @@ namespace eval ::dockhand {
                     # own. A Portfile that sets it keeps its value, and
                     # one that registers a default of its own, as a
                     # PortGroup can, keeps that through a later
-                    # PortSystem: only Base's default is replaced.
+                    # PortSystem: only Base's default is replaced. A Base
+                    # before 2.10.0 keeps its defaults in an array; there
+                    # its own default stands.
                     if {[llength [info commands ::default]] && [llength [info commands ::source_date_epoch]]
                         && [info exists ::options::option_defaults]
+                        && ![array exists ::options::option_defaults]
                         && [dict exists $::options::option_defaults source_date_epoch]
                         && [string match {*get_source_date_epoch*} [dict get $::options::option_defaults source_date_epoch]]} {
                         default source_date_epoch 0
