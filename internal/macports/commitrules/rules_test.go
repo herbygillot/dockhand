@@ -306,5 +306,9 @@ func TestAOneWordLineIsLeftLong(t *testing.T) {
 	wrapped := Wrap("Fetches release 0.118.0's " + asset + " instead of a Git checkout.")
 	require.Contains(t, strings.Split(wrapped, "\n"), asset, "the word on a line of its own")
 	require.Equal(t, "- "+asset, Wrap("- "+asset), "a list item of one word too")
+	for _, marker := range []string{"1. ", "12) "} {
+		require.Equal(t, marker+asset, Wrap(marker+asset), "a numbered one too")
+		require.Empty(t, CheckCommits([]Commit{{ID: "abc1234", Message: "nushell: update to 0.118.0\n\n" + marker + asset + "\n"}}))
+	}
 	require.Empty(t, CheckCommits([]Commit{{ID: "abc1234", Message: "nushell: update to 0.118.0\n\n" + wrapped + "\n"}}))
 }

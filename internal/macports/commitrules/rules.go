@@ -607,8 +607,9 @@ func Wrap(body string) string {
 	return strings.Join(wrapped, "\n")
 }
 
-// listMarker is a list item's marker and the space after it: "- ", "* ".
-var listMarker = regexp.MustCompile(`^[-*]\s+`)
+// listMarker is a list item's marker and the space after it: "- ", "* ",
+// "1. ", "2) ".
+var listMarker = regexp.MustCompile(`^([-*]|[0-9]+[.)])\s+`)
 
 // unbreakable is a line body-wrap lets run long, since no wrapping
 // shortens it: a URL alone, a trailer whose value ends in one, or one
