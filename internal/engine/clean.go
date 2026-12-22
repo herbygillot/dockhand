@@ -254,7 +254,15 @@ func (e *Engine) planCleanBranch(ctx context.Context, branch model.Branch) (Clea
 	}
 
 	worktreeKept := false
-	if branch.Managed && exists(branch.Worktree) {
+	gone, err := e.goneWorktree(ctx, branch)
+	if err != nil {
+		return plan, err
+	}
+	if gone {
+		// Its directory is gone and Git still records it: the record goes,
+		// with nothing in it to keep (#403).
+		plan.Steps = append(plan.Steps, CleanStep{What: "worktree " + branch.Worktree, Why: "its directory is already gone", Kind: CleanWorktree, path: branch.Worktree})
+	} else if branch.Managed && exists(branch.Worktree) {
 		step := CleanStep{What: "worktree " + branch.Worktree, Why: why, Kind: CleanWorktree, path: branch.Worktree}
 		if beyond != "" {
 			step.Kept = beyond
@@ -505,6 +513,15 @@ func (e *Engine) planCleanChecks(ctx context.Context, branch model.Branch, repos
 	return steps, nil
 }
 
+// goneWorktree reports whether a branch's worktree of dockhand's has no
+// directory and Git still records it (#403).
+func (e *Engine) goneWorktree(ctx context.Context, branch model.Branch) (bool, error) {
+	if !branch.Managed || branch.Worktree == "" || exists(branch.Worktree) {
+		return false, nil
+	}
+	return e.Repo.Registered(ctx, branch.Worktree)
+}
+
 // checkedOut says where a branch is checked out, other than in the
 // worktree clean is removing: your checkout, or a worktree dockhand didn't
 // make or keeps. Deleting the branch would leave that checkout on a branch
@@ -552,7 +569,14 @@ func (e *Engine) planCleanWorktree(ctx context.Context, branch model.Branch) (Cl
 func (e *Engine) planCleanLocal(ctx context.Context, branch model.Branch) (CleanBranch, error) {
 	plan := CleanBranch{Branch: branch}
 	removing := ""
-	if branch.Managed && exists(branch.Worktree) {
+	gone, err := e.goneWorktree(ctx, branch)
+	if err != nil {
+		return plan, err
+	}
+	if gone {
+		plan.Steps = append(plan.Steps, CleanStep{What: "worktree " + branch.Worktree, Why: "its directory is already gone", Kind: CleanWorktree, path: branch.Worktree})
+		removing = branch.Worktree
+	} else if branch.Managed && exists(branch.Worktree) {
 		step := CleanStep{What: "worktree " + branch.Worktree, Kind: CleanWorktree, path: branch.Worktree}
 		dirty, err := e.dirty(ctx, branch.Worktree)
 		if err != nil {
@@ -654,6 +678,8 @@ func (e *Engine) ApplyClean(ctx context.Context, plans []CleanBranch) ([]CleanBr
 		ctx = e.writeAccount(ctx, login.Account)
 		break
 	}
+	var failed []error
+branches:
 	for i := range plans {
 		plan := &plans[i]
 		for j := range plan.Steps {
@@ -664,6 +690,15 @@ func (e *Engine) ApplyClean(ctx context.Context, plans []CleanBranch) ([]CleanBr
 			var err error
 			switch step.Kind {
 			case "worktree":
+				// One whose directory is already gone counts as removed,
+				// Git's record of it removed, this one's alone, as git
+				// worktree remove does for a directory that's missing and
+				// refuses for a locked one; clean stopped on reading it
+				// (field testing's note 100, #403).
+				if !exists(step.path) {
+					err = e.removeMissingWorktree(ctx, step.path)
+					break
+				}
 				if dirty, dirtyErr := e.dirty(ctx, step.path); dirtyErr != nil || dirty != "" {
 					step.Kept = dirty
 					err = dirtyErr
@@ -681,6 +716,11 @@ func (e *Engine) ApplyClean(ctx context.Context, plans []CleanBranch) ([]CleanBr
 				}
 				// So does one checked out anywhere, now its worktree is gone.
 				if step.Kept, err = e.checkedOut(ctx, plan.Branch.Name, ""); err != nil || step.Kept != "" {
+					break
+				}
+				// One already gone counts as removed, as its worktree does.
+				var ref git.RefValue
+				if ref, err = e.Repo.ReadRef(ctx, "refs/heads/"+plan.Branch.Name); err != nil || !ref.Exists {
 					break
 				}
 				err = e.Repo.DeleteBranch(ctx, plan.Branch.Name, step.expected)
@@ -702,8 +742,15 @@ func (e *Engine) ApplyClean(ctx context.Context, plans []CleanBranch) ([]CleanBr
 					continue
 				}
 				// What was removed before it is said, where the timeline
-				// lost it (#211).
-				return plans, errors.Join(fmt.Errorf("removing %s: %w", step.What, err), e.cleanEvent(ctx, *plan))
+				// lost it (#211), and clean goes on to the other branches,
+				// whose removals are said with the failure (#403).
+				failed = append(failed, fmt.Errorf("removing %s: %w", step.What, err))
+				// A record that can't be kept stops it: nothing more is
+				// removed that the timeline wouldn't say.
+				if err := e.cleanEvent(ctx, *plan); err != nil {
+					return plans, errors.Join(append(failed, err)...)
+				}
+				continue branches
 			}
 			step.Done = step.Kept == ""
 		}
@@ -719,21 +766,36 @@ func (e *Engine) ApplyClean(ctx context.Context, plans []CleanBranch) ([]CleanBr
 		// for merged work: kept work may still want a restore.
 		if everything && plan.Branch.State == model.BranchMerged {
 			if err := e.dropRefs(ctx, plan.Branch); err != nil {
-				return plans, errors.Join(err, e.cleanEvent(ctx, *plan))
+				failed = append(failed, err)
+				if err := e.cleanEvent(ctx, *plan); err != nil {
+					return plans, errors.Join(append(failed, err)...)
+				}
+				continue branches
 			}
 		}
 		if len(removed) > 0 {
 			if err := e.cleanEvent(ctx, *plan); err != nil {
-				return plans, err
+				return plans, errors.Join(append(failed, err)...)
 			}
 		}
 		// What it kept is said where status --all lists the branch, as
 		// "fork branch kept: it moved while clean ran".
 		if err := e.keepCleanWords(ctx, plan); err != nil {
-			return plans, err
+			return plans, errors.Join(append(failed, err)...)
 		}
 	}
-	return plans, nil
+	return plans, errors.Join(failed...)
+}
+
+// removeMissingWorktree removes Git's record of a worktree whose directory
+// is gone, this one's alone: git worktree prune would take any other's whose
+// volume is away. One Git doesn't record is removed already.
+func (e *Engine) removeMissingWorktree(ctx context.Context, directory string) error {
+	registered, err := e.Repo.Registered(ctx, directory)
+	if err != nil || !registered {
+		return err
+	}
+	return e.Repo.RemoveWorktree(ctx, directory)
 }
 
 // cleanEvent records what clean removed of a branch, where it removed

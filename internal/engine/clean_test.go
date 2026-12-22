@@ -84,6 +84,98 @@ func TestCleanRemovesWhatAMergedBranchLeaves(t *testing.T) {
 	require.Len(t, merged, 1, "the record stays")
 }
 
+// A branch whose worktree directory and Git branch are already gone, as
+// field testing's note 100 found the fifteenth of fifteen, counts them as
+// removed: Git's record of the worktree is pruned and clean goes on, where
+// it failed "git rev-parse: chdir …: no such file or directory" (#403).
+func TestCleanCountsAWorktreeAlreadyGoneAsRemoved(t *testing.T) {
+	t.Parallel()
+	_, e, fake, branch := mergedBranch(t)
+	plans, err := e.PlanClean(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(branch.Worktree))
+	testsupport.Git(t, e.Repo.Root, "update-ref", "-d", "refs/heads/"+branch.Name)
+
+	done, err := e.ApplyClean(t.Context(), plans)
+	require.NoError(t, err)
+	for _, step := range done[0].Steps {
+		require.True(t, step.Done, step.What)
+	}
+	require.Empty(t, fake.ForkHead("dockhand/jq-update"), "clean went on to the fork's branch")
+	require.NotContains(t, testsupport.Git(t, e.Repo.Root, "worktree", "list", "--porcelain"), branch.Worktree, "Git's record of it is pruned")
+	again, err := e.PlanClean(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, again)
+}
+
+// One whose directory was gone before clean planned it is planned, and
+// only its own record goes: another worktree whose directory is away, as
+// on a volume not mounted, keeps Git's record of it (Codex's review).
+func TestCleanPlansAWorktreeGoneBeforeItAndRemovesOnlyItsRecord(t *testing.T) {
+	t.Parallel()
+	_, e, fake, branch := mergedBranch(t)
+	away := filepath.Join(t.TempDir(), "away")
+	testsupport.Git(t, e.Repo.Root, "worktree", "add", "-q", "--detach", away)
+	require.NoError(t, os.RemoveAll(away))
+	require.NoError(t, os.RemoveAll(branch.Worktree))
+
+	plans, err := e.PlanClean(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"worktree " + branch.Worktree:           "",
+		"branch dockhand/jq-update":             "",
+		"ada/macports-ports:dockhand/jq-update": "",
+	}, whats(plans))
+	done, err := e.ApplyClean(t.Context(), plans)
+	require.NoError(t, err)
+	for _, step := range done[0].Steps {
+		require.True(t, step.Done, step.What)
+	}
+	require.Empty(t, fake.ForkHead("dockhand/jq-update"))
+	listed := testsupport.Git(t, e.Repo.Root, "worktree", "list", "--porcelain")
+	require.NotContains(t, listed, branch.Worktree)
+	require.Contains(t, listed, filepath.Base(away), "another worktree's record stays")
+}
+
+// A worktree Git won't remove, one locked, stops its branch: its Git
+// branch and its fork's branch stay, and nothing says it was removed.
+func TestALockedWorktreeGoneKeepsItsBranches(t *testing.T) {
+	t.Parallel()
+	_, e, fake, branch := mergedBranch(t)
+	head := fake.ForkHead("dockhand/jq-update")
+	plans, err := e.PlanClean(t.Context())
+	require.NoError(t, err)
+	testsupport.Git(t, e.Repo.Root, "worktree", "lock", branch.Worktree)
+	require.NoError(t, os.RemoveAll(branch.Worktree))
+
+	done, err := e.ApplyClean(t.Context(), plans)
+	require.ErrorContains(t, err, "removing worktree "+branch.Worktree)
+	for _, step := range done[0].Steps {
+		require.False(t, step.Done, step.What)
+	}
+	require.Equal(t, head, fake.ForkHead("dockhand/jq-update"), "the fork's branch stays")
+	testsupport.Git(t, e.Repo.Root, "rev-parse", "--verify", "refs/heads/"+branch.Name)
+}
+
+// A removal that truly fails stops that branch, and clean goes on to the
+// others, so what it removed is said with the failure (#403).
+func TestACleanFailureLeavesTheOtherBranchesCleaned(t *testing.T) {
+	t.Parallel()
+	_, e, _, branch := mergedBranch(t)
+	plans, err := e.PlanClean(t.Context())
+	require.NoError(t, err)
+	// A directory that isn't a worktree Git can read.
+	broken := t.TempDir()
+	failing := CleanBranch{Branch: model.Branch{ID: "other", Name: "dockhand/other"}, Steps: []CleanStep{{What: "worktree " + broken, Kind: CleanWorktree, path: broken}}}
+	done, err := e.ApplyClean(t.Context(), append([]CleanBranch{failing}, plans...))
+	require.ErrorContains(t, err, "removing worktree "+broken)
+	require.False(t, done[0].Steps[0].Done)
+	for _, step := range done[1].Steps {
+		require.True(t, step.Done, step.What)
+	}
+	require.NoDirExists(t, branch.Worktree)
+}
+
 // A merged branch retidied after its submit, whose tip isn't the merged
 // commit but whose every changed file master has as it has it, goes, saying
 // its changes are on master: xapian-core-dsq3 and the others were kept on

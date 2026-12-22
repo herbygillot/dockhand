@@ -329,6 +329,7 @@ var owed = map[string]string{
 	"git@engine.(*Engine).checkOutAgain":            "#129: a worktree clean removed, checked out again",
 	"git@engine.(*Engine).moveCreated":              "#129: create's scenario, a new port moved",
 	"git@engine.(*Engine).narrow":                   "#129: a tidy whose change narrows the worktree's sparse cone",
+	"git@engine.(*Engine).removeMissingWorktree":    "#403: clean past a worktree whose directory is gone; TestCleanCountsAWorktreeAlreadyGoneAsRemoved",
 	"git@engine.(*Engine).placeWorktree":            "#129: the adopt scenario, its worktree",
 	"git@engine.(*Engine).rebase":                   "#129: the rebase scenario",
 	"git@engine.(*Engine).finishRename":             "#194: a rename cut short, finished at the lock; TestARenameCutShortIsFinishedAtTheLock",

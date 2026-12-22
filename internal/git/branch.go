@@ -101,6 +101,21 @@ func (r *Repository) AllCheckouts(ctx context.Context) (map[string][]string, err
 	return result, nil
 }
 
+// Registered reports whether Git records a linked worktree at directory,
+// whether or not the directory is there.
+func (r *Repository) Registered(ctx context.Context, directory string) (bool, error) {
+	out, err := r.output(ctx, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return false, err
+	}
+	for _, field := range strings.Split(string(out), "\x00") {
+		if listed, ok := strings.CutPrefix(field, "worktree "); ok && filepath.Clean(listed) == filepath.Clean(directory) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Worktree is the repository's worktree at root, one AllCheckouts listed,
 // opened without asking git where it is again.
 func (r *Repository) Worktree(root string) *Repository {
