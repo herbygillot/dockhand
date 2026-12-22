@@ -21,12 +21,14 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/herbygillot/dockhand/internal/buildenv"
@@ -1066,6 +1068,14 @@ func (p *Provider) count(ctx context.Context, m machine, build buildenv.Build) (
 		}
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
+		}
+		// A listing that can't be run at all, Tart not found or not
+		// executable, isn't waited for: it fails at once with that cause,
+		// which another attempt won't change (architecture's read of
+		// #405). One that timed out, ran and failed, or couldn't start for
+		// want of resources is.
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOEXEC) {
+			return 0, buildenv.NeedsAttention("counting the Mac's running VMs: %w", err)
 		}
 		if since.IsZero() {
 			since = time.Now()

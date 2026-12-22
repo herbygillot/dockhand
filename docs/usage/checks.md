@@ -455,7 +455,8 @@ your own VMs are left, and the wait goes on. Where `tart list` can't count the
 Mac's VMs, as when it times out, the check waits for it too, saying so once,
 and looks again less often the longer it waits; that costs none of its
 attempts. A count still failing after an hour ends the check's environment
-once, naming `tart list`, with no other attempt. `logs` says when a check was
+once, naming `tart list`, with no other attempt; a `tart` that can't be run
+at all, not found or not executable, ends it at once. `logs` says when a check was
 queued, how long it waited for its slot, and when it finished,
 `Queued 2026-10-31 14:02:11, waited 3m 31s for its slot, finished 2026-10-31
 14:20:40.`, and `status`'s queue says each started check's wait.

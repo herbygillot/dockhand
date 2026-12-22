@@ -68,9 +68,11 @@ type fakeMac struct {
 	// countErrs is how many counts fail before one answers, as tart list
 	// timing out does; -1 fails every one.
 	countErrs int
-	events    []string
-	guest     *fakeGuest
-	run       *fakeRun
+	// countCause is why each count fails, a timeout where nil.
+	countCause error
+	events     []string
+	guest      *fakeGuest
+	run        *fakeRun
 	// version is Tart's; 2.41.1 when empty.
 	version string
 	// processes are the VMs' processes running, as VirtualMachines says.
@@ -127,7 +129,10 @@ func (m *fakeMac) Running(context.Context) (int, error) {
 	defer m.mu.Unlock()
 	if m.countErrs != 0 {
 		m.countErrs = max(m.countErrs-1, -1)
-		return 0, errors.New("tart: tart list timed out after 2m0s; VM status is unknown")
+		if m.countCause != nil {
+			return 0, m.countCause
+		}
+		return 0, fmt.Errorf("%w after 2m0s; VM status is unknown", tartvm.ErrListingTimedOut)
 	}
 	if m.live {
 		return m.base + m.up, nil
@@ -1500,4 +1505,13 @@ func TestAMacThatCantBeCountedIsWaitedFor(t *testing.T) {
 	require.ErrorIs(t, err, buildenv.ErrNeedsAttention, "tried once, not again")
 	require.ErrorContains(t, err, "tart list couldn't count the Mac's VMs")
 	require.ErrorContains(t, err, "tart list timed out")
+
+	// Tart that can't be run isn't waited for.
+	missing := newMac(guestprogram.Results{State: "finished"})
+	missing.countErrs, missing.countCause = -1, &exec.Error{Name: "tart", Err: exec.ErrNotFound}
+	p = testProvider(missing)
+	p.CountWait = time.Hour
+	err = p.Execute(t.Context(), tartJob(t, 1), &fakeBuild{})
+	require.ErrorIs(t, err, buildenv.ErrNeedsAttention)
+	require.ErrorIs(t, err, exec.ErrNotFound)
 }

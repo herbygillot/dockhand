@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/herbygillot/dockhand/internal/buildenv"
+	"github.com/herbygillot/dockhand/internal/config"
 	"github.com/herbygillot/dockhand/internal/engine"
 	"github.com/herbygillot/dockhand/internal/model"
 	"github.com/herbygillot/dockhand/internal/term"
@@ -80,4 +81,25 @@ func TestAStillRunningCheckSaysWhatItsDoing(t *testing.T) {
 	parsed, err := ParseBound("1h30m")
 	require.NoError(t, err)
 	require.Equal(t, Bound{For: 90 * time.Minute, Said: "1h30m"}, parsed)
+}
+
+// An attempt is said to have been tried again only where a later one of
+// its environment ran: one that ended not tried again, as a Mac whose VMs
+// couldn't be counted for an hour, says so (#405).
+func TestAFailureSaysOnlyWhatWasTriedAgain(t *testing.T) {
+	t.Parallel()
+	tahoe := model.Environment{Provider: "tart", Platform: model.Platform{OS: "darwin", Version: "25", Architecture: "arm64"}}
+	sequoia := model.Environment{Provider: "tart", Platform: model.Platform{OS: "darwin", Version: "24", Architecture: "arm64"}}
+	execution := func(environment model.Environment, attempt int, state model.ExecutionState, detail string) engine.ExecutionLogs {
+		return engine.ExecutionLogs{Execution: model.GuestExecution{Environment: environment, Attempt: attempt, State: state, Detail: detail}}
+	}
+	var out bytes.Buffer
+	writeFailureLogs(&out, config.Places{}, engine.RunLogs{Executions: []engine.ExecutionLogs{
+		execution(tahoe, 1, model.ExecutionInfrastructure, "the VM didn't start"),
+		execution(tahoe, 2, model.ExecutionFinished, ""),
+		execution(sequoia, 1, model.ExecutionInfrastructure, "tart list couldn't count the Mac's VMs for 1 hour"),
+	}})
+	require.Contains(t, out.String(), "attempt 1 was tried again: the VM didn't start")
+	require.Contains(t, out.String(), "attempt 1 ended, not tried again: tart list couldn't count the Mac's VMs for 1 hour")
+	require.Equal(t, 1, strings.Count(out.String(), "was tried again"))
 }

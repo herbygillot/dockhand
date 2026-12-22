@@ -674,11 +674,22 @@ func StopWords(run model.Run, wasQueued bool) string {
 // 2026-10-19).
 func writeFailureLogs(out io.Writer, places config.Places, logs engine.RunLogs) {
 	var lines []string
+	// An attempt was tried again only where a later one of its environment
+	// ran: one ended not tried again, as a Mac whose VMs couldn't be
+	// counted for an hour, or the last allowed, wasn't (#405).
+	last := map[model.Environment]int{}
+	for _, execution := range logs.Executions {
+		last[execution.Execution.Environment] = max(last[execution.Execution.Environment], execution.Execution.Attempt)
+	}
 	for _, execution := range logs.Executions {
 		x := execution.Execution
 		where := fmt.Sprintf("%s, attempt %d", checks.DescribeEnvironment(x.Environment), x.Attempt)
-		if x.State == model.ExecutionInfrastructure && x.Detail != "" {
+		switch {
+		case x.State != model.ExecutionInfrastructure || x.Detail == "":
+		case x.Attempt < last[x.Environment]:
 			lines = append(lines, fmt.Sprintf("  %s was tried again: %s", where, x.Detail))
+		default:
+			lines = append(lines, fmt.Sprintf("  %s ended, not tried again: %s", where, x.Detail))
 		}
 		for _, result := range execution.Results {
 			if result.Log != "" && (result.Outcome == model.OutcomeFailed || result.Outcome == model.OutcomeInterrupted || result.Tests.Failed()) {
