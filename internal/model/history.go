@@ -461,6 +461,14 @@ func MovingSource(rule string) bool {
 	return rule == RuleSourceMoved || rule == RuleTagMoved || rule == RuleReleaseMoved || rule == RuleAssessmentMoved
 }
 
+// MovedAfterCheck says whether a moving source's rule compares the commit
+// a check built with the one its ref names now: a move after the check,
+// which the check didn't build. The update's and the assessment's moves
+// are before it, and the check built the commit they moved to.
+func MovedAfterCheck(rule string) bool {
+	return rule == RuleSourceMoved || rule == RuleTagMoved
+}
+
 // MovedSubject is a moving source's concern's subject, the two commits it
 // compares, from..to: the commit checked and the one current, or the one
 // the update prepared or the assessment read and the one checked.

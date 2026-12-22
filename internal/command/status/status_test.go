@@ -644,7 +644,7 @@ func TestABranchsHoldsNameTheirRule(t *testing.T) {
 	showBranch(&out, config.Places{}, status, engine.StatusReport{})
 	require.Contains(t, out.String(), "  Holds    ! upstream's Makefile.am changed [build-file-changed]\n"+
 		"           ! upstream's configure.ac is new [build-file-changed]\n"+
-		"           Serve and ship --yes wait on these, and your own submit goes ahead; dockhand decide <rule> -p <port> --because \"…\" answers one for this branch, and holds.allow lets a rule go for every branch.\n")
+		"           Serve and ship --yes wait on these, and your own submit goes ahead, except past a source that moved after its check; dockhand decide <rule> -p <port> --because \"…\" answers one for this branch, and holds.allow lets a rule go for every branch but a moved source.\n")
 }
 
 // A pull request's merge fitness is its row's words, when MacPorts'

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/herbygillot/dockhand/internal/branchstate"
 	"github.com/herbygillot/dockhand/internal/buildenv"
 	"github.com/herbygillot/dockhand/internal/checks"
 	"github.com/herbygillot/dockhand/internal/macports"
@@ -773,13 +774,34 @@ func TestAMovedGitHubTagIsSaidByCheckAndSubmit(t *testing.T) {
 	moved := e.movedSources(t.Context(), &evidence)
 	require.Len(t, moved, 1)
 	require.Equal(t, model.Concern{Origin: model.FromUpstream, Port: "libharbor", Rule: "tag-moved", Subject: first + ".." + second, Class: model.Introduced,
-		Detail: "v4 now names " + second[:7] + ", not " + first[:7] + ", as when " + evidence.Run.Name() + " built it; dockhand checksums libharbor handles a stealth update"}, moved[0])
+		Detail: "v4 now names " + second[:7] + ", not " + first[:7] + ", as when " + evidence.Run.Name() + " built it"}, moved[0])
 	require.Contains(t, HoldLines(SubmitPlan{Moved: moved}.Held()), moved[0].Detail, "it holds a submission nobody looks over")
+
+	// The person's own submit refuses too, and opens nothing: the check
+	// built what v4 named then (field testing's note 101; #401). A
+	// decision on those two commits lets it go.
+	fake := f.withFork(t, e)
+	testsupport.Git(t, branch.Worktree, "commit", "-qam", "libharbor: update to 4")
+	submit := func() SubmitPlan {
+		t.Helper()
+		plan, err := e.PlanSubmit(t.Context(), SubmitRequest{Branch: branch, Title: "harbor: update to 4"})
+		require.NoError(t, err)
+		return plan
+	}
+	refused := submit()
+	require.Len(t, refused.Blocks, 1, refused.Blocking)
+	require.Equal(t, branchstate.BlockSourceMoved, refused.Blocks[0].Kind)
+	_, err = e.ApplySubmit(t.Context(), refused, model.AnsweredAsked)
+	require.ErrorContains(t, err, "libharbor's source moved after its check: v4 now names "+second[:7])
+	require.Empty(t, fake.Created, "nothing was opened")
+	_, err = e.Decide(t.Context(), DecideRequest{Branch: branch, Port: "libharbor", Rule: model.RuleTagMoved, Answer: model.Accepted, Words: "the move added only a CI workflow"})
+	require.NoError(t, err)
+	require.Empty(t, submit().Blocks, "a decision on those two commits lets it go")
 
 	// check --plan says it before the check runs, from the plans' tags
 	// (rc1's full stage, D-N5): the first check built it, the second
 	// reused that build.
-	require.Contains(t, e.PlanNotes(t.Context(), plan()), "libharbor builds again: v4 now names "+second[:7]+", not "+first[:7]+", as when "+built.Name()+" built it; dockhand checksums libharbor handles a stealth update")
+	require.Contains(t, e.PlanNotes(t.Context(), plan()), "libharbor builds again: v4 now names "+second[:7]+", not "+first[:7]+", as when "+built.Name()+" built it, so that build isn't reused. This build fetches what v4 names now; if the Portfile's checksums don't match it, dockhand checksums libharbor updates them")
 
 	again := check()
 	require.Len(t, provider.jobs, 2)
@@ -798,7 +820,12 @@ func TestAMovedGitHubTagIsSaidByCheckAndSubmit(t *testing.T) {
 		}
 		return err
 	}))
-	require.Contains(t, strings.Join(said, "\n"), "libharbor builds again: v4 now names "+second[:7]+", not "+first[:7]+", as when "+built.Name()+" built it; dockhand checksums libharbor handles a stealth update")
+	require.Contains(t, strings.Join(said, "\n"), "libharbor builds again: v4 now names "+second[:7]+", not "+first[:7]+", as when "+built.Name()+" built it, so that build isn't reused. This build fetches what v4 names now; if the Portfile's checksums don't match it, dockhand checksums libharbor updates them")
+	again2, found, err := e.EvidenceFor(t.Context(), branch.ID, revision.Source.Tree)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Empty(t, e.movedSources(t.Context(), &again2), "a check of what the tag names now leaves no move")
+	require.Empty(t, submit().Blocks)
 
 	usePorts(e, githubHarbor(url, second[:9]))
 	planned, _ = plan().In(tahoeArm)

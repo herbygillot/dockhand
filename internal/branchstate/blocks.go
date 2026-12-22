@@ -27,6 +27,10 @@ const (
 	BlockCheckOfOtherFiles BlockKind = "check-of-other-files"
 	// BlockNoCheck is no check of the commit's files at all.
 	BlockNoCheck BlockKind = "no-check"
+	// BlockSourceMoved is a port's source that moved after the check the
+	// submission rests on, which stops a person's own submission too
+	// (#401); its Holds is the move.
+	BlockSourceMoved BlockKind = "source-moved"
 	// BlockNoCheckBuildHold is an unchecked submission with a hold whose
 	// rule states that the build fails.
 	BlockNoCheckBuildHold BlockKind = "no-check-build-hold"
@@ -156,6 +160,15 @@ func (b Block) Words(v Vocabulary) string {
 			holds = append(holds, fmt.Sprintf("%s [%s]: %s", concern.Port, concern.Rule, concern.Detail))
 		}
 		return fmt.Sprintf("--no-check is refused because these holds say the build fails: %s. Decide a hold with dockhand decide <rule> <port> --because \"…\", or add its rule to holds.allow", strings.Join(holds, "; "))
+	case BlockSourceMoved:
+		moved := b.Holds[0]
+		// A tag's archive has checksums; a cloned source has none, and
+		// only its check describes another source (Codex's review).
+		described, again := "tested-on table", "Check again"
+		if moved.Rule == model.RuleTagMoved {
+			described, again = "checksums and its tested-on table", fmt.Sprintf("Run dockhand checksums %s and check again", moved.Port)
+		}
+		return fmt.Sprintf("%s's source moved after its check: %s. The pull request's %s would describe a source its ref no longer names. %s, or, where the move is known to be harmless, dockhand decide %s -p %s --because \"…\"", moved.Port, moved.Detail, described, again, moved.Rule, moved.Port)
 	case BlockUnmet:
 		return fmt.Sprintf("%s %s. %s does not have it; run a check in an environment with %s, or submit a draft with --draft", b.Port, v.Unmet(b.Unmet), v.Environment(b.Unmet.Environment), b.Unmet.Needs)
 	case BlockRemade:

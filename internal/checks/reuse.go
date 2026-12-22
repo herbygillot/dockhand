@@ -101,8 +101,8 @@ func tagged(r store.Reader, plans map[model.RunID]model.Plan, origin model.Guest
 // sayTagMoved says, of each target that builds, not reused, whose newest
 // earlier build here that stands and was fetched by its GitHub tag finds
 // the tag naming another commit now, that it builds again, and why
-// (D-N5): the archive fetched now isn't the one that build checked, and
-// dockhand checksums handles a stealth update. A target reused from an
+// (D-N5): the archive fetched now isn't the one that build checked
+// (RebuiltForTagWords). A target reused from an
 // older build isn't said to build again: check-943 said jlv built again,
 // then reused check-876's (rc7's G16).
 func (d *driver) sayTagMoved(ctx context.Context, environment model.Environment, targets []reuse.Target, reused map[model.TargetID]reuse.Candidate) {
@@ -122,16 +122,26 @@ func (d *driver) sayTagMoved(ctx context.Context, environment model.Environment,
 			}
 			return nil
 		})
-		d.emit(ctx, model.EventExecutionState, fmt.Sprintf("%s: %s: %s builds again: %s", d.run.Name(), DescribeEnvironment(environment), target.ID, TagMovedWords(*newest.Tagged, *target.Tag, built, target.Target.Name)))
+		d.emit(ctx, model.EventExecutionState, fmt.Sprintf("%s: %s: %s builds again: %s", d.run.Name(), DescribeEnvironment(environment), target.ID, RebuiltForTagWords(*newest.Tagged, *target.Tag, built, target.Target.Name)))
 	}
 }
 
 // TagMovedWords say that a GitHub tag names another commit now than when a
-// check built a port, and what handles a stealth update: "v1.0.0 now names
-// d4c0fdb, not 1d15bc8, as when check-41 built it; dockhand checksums foo
-// handles a stealth update".
-func TagMovedWords(then, now model.GitSource, built, port string) string {
-	return fmt.Sprintf("%s now names %s, not %s, as when %s built it; dockhand checksums %s handles a stealth update", now.Ref, now.Commit.Short(), then.Commit.Short(), built, port)
+// check built a port: "v1.0.0 now names d4c0fdb, not 1d15bc8, as when
+// check-41 built it". What it means is said where it's said: a check
+// builds it again (RebuiltForTagWords), and a submission resting on that
+// check stops (#401).
+func TagMovedWords(then, now model.GitSource, built string) string {
+	return fmt.Sprintf("%s now names %s, not %s, as when %s built it", now.Ref, now.Commit.Short(), then.Commit.Short(), built)
+}
+
+// RebuiltForTagWords say why a port builds again after its tag moved, in
+// the order a person needs it (#270): the earlier build isn't reused; this
+// one fetches what the tag names now, whose checksums say whether the
+// Portfile still matches; and only where they don't, what updates them.
+// It isn't called a stealth update, which is a version unchanged.
+func RebuiltForTagWords(then, now model.GitSource, built, port string) string {
+	return fmt.Sprintf("%s, so that build isn't reused. This build fetches what %s names now; if the Portfile's checksums don't match it, dockhand checksums %s updates them", TagMovedWords(then, now, built), now.Ref, port)
 }
 
 // sayNotReusable says, of each target whose newest earlier build here

@@ -215,7 +215,7 @@ func WithRule(line, rule string) string {
 
 // HoldsLetGo says once, after the held lines, what they stop and what
 // lets them go.
-const HoldsLetGo = `serve and ship --yes wait on these, and your own submit goes ahead; dockhand decide <rule> -p <port> --because "…" answers one for this branch, and holds.allow lets a rule go for every branch`
+const HoldsLetGo = `serve and ship --yes wait on these, and your own submit goes ahead, except past a source that moved after its check; dockhand decide <rule> -p <port> --because "…" answers one for this branch, and holds.allow lets a rule go for every branch but a moved source`
 
 // Concerns are what a submission would wait on a person's look for, were
 // nobody to look it over (the assessment design, E), each once: what its
@@ -357,6 +357,25 @@ func (p *SubmitPlan) blockNoCheckBuildHolds() {
 	}
 }
 
+// blockMovedSources stops a submission, a person's own too, where a port's
+// source moved after the check it rests on (model.MovedAfterCheck): the
+// check built what the tag or branch named then, so the pull request's
+// checksums and its tested-on table would describe a source it no longer
+// serves (field testing's note 101; #401). A decision on those two
+// commits lets it go, as for any moving source; holds.allow doesn't,
+// since it answers for every branch and not for these commits.
+func (p *SubmitPlan) blockMovedSources() {
+	for _, moved := range p.Moved {
+		if !model.MovedAfterCheck(moved.Rule) {
+			continue
+		}
+		if _, accepted := acceptedDecision(moved, p.Decided); accepted {
+			continue
+		}
+		p.block(branchstate.Block{Kind: branchstate.BlockSourceMoved, Port: moved.Port, Holds: []model.Concern{moved}})
+	}
+}
+
 // PublicationHolds are the concerns the publication gate leaves held after
 // holds.allow and standing acceptances have been applied.
 func (p SubmitPlan) PublicationHolds() []model.Concern {
@@ -364,8 +383,11 @@ func (p SubmitPlan) PublicationHolds() []model.Concern {
 	return held
 }
 
+// holds.allow never lets a source that moved after its check go: it
+// answers for every branch, and the move is of these commits; status
+// keeps it, so decide finds the commits it answers (#401).
 func allowedConcern(concern model.Concern, allowed func(port string) []string) bool {
-	return concern.Origin != model.FromSubmission && concern.Rule != model.ConcernNotCompared && allowed != nil && slices.Contains(allowed(concern.Port), concern.Rule)
+	return !model.MovedAfterCheck(concern.Rule) && concern.Origin != model.FromSubmission && concern.Rule != model.ConcernNotCompared && allowed != nil && slices.Contains(allowed(concern.Port), concern.Rule)
 }
 
 func acceptedDecision(concern model.Concern, decided map[string]model.Decision) (model.Decision, bool) {
@@ -457,7 +479,7 @@ func (e *Engine) movedSources(ctx context.Context, evidence *Evidence) []model.C
 			}
 			if kind.tag {
 				concerns = append(concerns, model.Concern{Origin: model.FromUpstream, Port: target.Target.Name, Rule: model.RuleTagMoved, Subject: model.MovedSubject(planned.Commit, current.Commit), Class: model.Introduced,
-					Detail: checks.TagMovedWords(planned, current, evidence.Run.Name(), target.Target.Name)})
+					Detail: checks.TagMovedWords(planned, current, evidence.Run.Name())})
 				continue
 			}
 			concerns = append(concerns, model.Concern{Origin: model.FromUpstream, Port: target.Target.Name, Rule: model.RuleSourceMoved, Subject: model.MovedSubject(planned.Commit, current.Commit), Class: model.Introduced,

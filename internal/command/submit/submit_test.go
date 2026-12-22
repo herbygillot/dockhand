@@ -285,13 +285,13 @@ func TestTheSubmitPreviewGivesEachUpstreamFindingALine(t *testing.T) {
 	require.Contains(t, preview(engine.PortComparison{Port: "jq", Comparison: model.UpstreamComparison{Changes: []model.UpstreamChange{license, dropped}}}),
 		"\n  Upstream ! held: LICENSE changed [license-changed]\n"+
 			"             go.mod drops golang.org/x/net\n"+
-			"           Serve and ship --yes wait on these, and your own submit goes ahead; dockhand decide <rule> -p <port> --because \"…\" answers one for this branch, and holds.allow lets a rule go for every branch.\n  Other PRs", "the label says upstream once; a hold says so in its word, names its rule, and what lets it go is said once (the abook session)")
+			"           Serve and ship --yes wait on these, and your own submit goes ahead, except past a source that moved after its check; dockhand decide <rule> -p <port> --because \"…\" answers one for this branch, and holds.allow lets a rule go for every branch but a moved source.\n  Other PRs", "the label says upstream once; a hold says so in its word, names its rule, and what lets it go is said once (the abook session)")
 	require.Contains(t, preview(engine.PortComparison{Port: "jq", Comparison: model.UpstreamComparison{Changes: []model.UpstreamChange{license}}},
 		engine.PortComparison{Port: "oniguruma6", Comparison: model.UpstreamComparison{Problem: "HTTP 404"}},
 		engine.PortComparison{Port: "jq", Comparison: model.UpstreamComparison{}}),
 		"\n  Upstream ! held: jq: LICENSE changed [license-changed]\n"+
 			"           ! held: oniguruma6: archives not compared: HTTP 404\n"+
-			"           Serve and ship --yes wait on these, and your own submit goes ahead; dockhand decide <rule> -p <port> --because \"…\" answers one for this branch, and holds.allow lets a rule go for every branch.\n  Other PRs",
+			"           Serve and ship --yes wait on these, and your own submit goes ahead, except past a source that moved after its check; dockhand decide <rule> -p <port> --because \"…\" answers one for this branch, and holds.allow lets a rule go for every branch but a moved source.\n  Other PRs",
 		"an update with nothing to look at adds no line among others' findings")
 }
 
@@ -304,7 +304,7 @@ func TestUpstreamIsSaidOnceUnderItsHeading(t *testing.T) {
 	dropped := model.UpstreamChange{Kind: "dependency", Path: "go.mod", Message: "upstream: go.mod drops golang.org/x/net"}
 	var update bytes.Buffer
 	view.WriteUpstream(&update, &model.UpstreamComparison{Changes: []model.UpstreamChange{license, dropped}})
-	require.Equal(t, "Upstream changes:\n  ! held: LICENSE changed [license-changed]\n    go.mod drops golang.org/x/net\n  Serve and ship --yes wait on these, and your own submit goes ahead; dockhand decide <rule> -p <port> --because \"…\" answers one for this branch, and holds.allow lets a rule go for every branch.\n", update.String(), "a hold says so in its word, where a legend said what the marks meant (the chezmoi run; part 5, item 2), with its rule and what lets it go (the abook session)")
+	require.Equal(t, "Upstream changes:\n  ! held: LICENSE changed [license-changed]\n    go.mod drops golang.org/x/net\n  Serve and ship --yes wait on these, and your own submit goes ahead, except past a source that moved after its check; dockhand decide <rule> -p <port> --because \"…\" answers one for this branch, and holds.allow lets a rule go for every branch but a moved source.\n", update.String(), "a hold says so in its word, where a legend said what the marks meant (the chezmoi run; part 5, item 2), with its rule and what lets it go (the abook session)")
 	update.Reset()
 	view.WriteUpstream(&update, &model.UpstreamComparison{Changes: []model.UpstreamChange{dropped}})
 	require.Equal(t, "Upstream changes:\n    go.mod drops golang.org/x/net\n", update.String(), "a finding that holds nothing carries no mark")

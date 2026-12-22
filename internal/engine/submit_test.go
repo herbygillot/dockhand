@@ -88,6 +88,46 @@ func TestNoCheckStopsOnlyUnresolvedBuildHolds(t *testing.T) {
 	require.Empty(t, plan.NoCheckHolds(), "a submission resting on a check isn't stopped here")
 }
 
+// A source that moved after the check submit relies on stops the
+// person's own submission too: the check built what the tag named then,
+// so the pull request's checksums and its "Tested on" would describe
+// another source (field testing's note 101, fluent-bit; #401). A decision
+// on those two commits lets it go; holds.allow doesn't, nor does a move
+// before the check, which the check built, or any other hold.
+func TestASourceThatMovedAfterItsCheckStopsThePersonsSubmit(t *testing.T) {
+	t.Parallel()
+	checked, now := model.ObjectID(strings.Repeat("a", 40)), model.ObjectID(strings.Repeat("b", 40))
+	tag := model.Concern{Origin: model.FromUpstream, Port: "fluent-bit", Rule: model.RuleTagMoved, Subject: model.MovedSubject(checked, now), Class: model.Introduced, Detail: "v5.2.2 now names bbbbbbb, not aaaaaaa, as when check-1236 built it"}
+	branch := tag
+	branch.Port, branch.Rule, branch.Detail = "tool", model.RuleSourceMoved, "tool: git.branch main moved"
+	release := model.Concern{Origin: model.FromUpstream, Port: "other", Rule: model.RuleReleaseMoved, Subject: model.MovedSubject(now, checked), Class: model.Introduced, Detail: "other's release moved before its check"}
+	license := model.Concern{Origin: model.FromUpstream, Port: "fluent-bit", Rule: "license-changed", Detail: "upstream's LICENSE changed"}
+	plan := SubmitPlan{Moved: []model.Concern{tag, branch, release, license}}
+	plan.blockMovedSources()
+	require.Len(t, plan.Blocks, 2, "the two moves after the check, not the one before it, nor the license")
+	require.Equal(t, branchstate.BlockSourceMoved, plan.Blocks[0].Kind)
+	require.Equal(t, "fluent-bit's source moved after its check: v5.2.2 now names bbbbbbb, not aaaaaaa, as when check-1236 built it. The pull request's checksums and its tested-on table would describe a source its ref no longer names. Run dockhand checksums fluent-bit and check again, or, where the move is known to be harmless, dockhand decide tag-moved -p fluent-bit --because \"…\"", plan.Blocking[0])
+	refused := branchstate.Publish(branchstate.Publication{Branch: "fluent-bit-5.2.2", Blocks: plan.Blocks, Holds: plan.PublicationHolds()}, branchstate.Mode{Answered: model.AnsweredAsked}, Vocabulary{})
+	require.NotNil(t, refused, "the person's own submit doesn't go ahead")
+
+	require.Equal(t, "tool's source moved after its check: tool: git.branch main moved. The pull request's tested-on table would describe a source its ref no longer names. Check again, or, where the move is known to be harmless, dockhand decide source-moved -p tool --because \"…\"", plan.Blocking[1], "a cloned source has no checksums")
+
+	plan = SubmitPlan{Moved: []model.Concern{tag}, Decided: map[string]model.Decision{model.ConcernSubject(tag): {Subject: model.ConcernSubject(tag), Answer: model.Accepted, Words: "the move added only a CI workflow"}}}
+	plan.blockMovedSources()
+	require.Empty(t, plan.Blocks, "a decision on those two commits lets it go")
+
+	plan = SubmitPlan{Moved: []model.Concern{tag}, allowed: func(string) []string { return []string{model.RuleTagMoved} }}
+	plan.blockMovedSources()
+	require.Len(t, plan.Blocks, 1, "holds.allow doesn't: it answers for every branch, not these commits")
+	require.Equal(t, []model.Concern{tag}, plan.PublicationHolds(), "nor does it let the hold go, so status keeps it and decide finds its commits")
+	require.Equal(t, []model.Concern{tag}, holding([]model.Concern{tag}, plan.allowed), "status's holds")
+
+	plan = SubmitPlan{Moved: []model.Concern{release, license}}
+	plan.blockMovedSources()
+	require.Empty(t, plan.Blocks)
+	require.Nil(t, branchstate.Publish(branchstate.Publication{Branch: "other", Holds: plan.PublicationHolds()}, branchstate.Mode{Answered: model.AnsweredAsked}, Vocabulary{}), "any other hold still lets the person's submit go ahead")
+}
+
 func TestAdoptedPullRequestBasisAndPushUseTheSameFreshAuthorization(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -565,7 +605,7 @@ func TestSubmitNeedsCommittedWorkAndYourFork(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, PushNoFork, held.Push())
 	require.Contains(t, held.Blocking, "no Git remote pushes to a fork of macports/macports-ports that ada owns; fork it on GitHub, then git remote add fork https://github.com/ada/macports-ports.git")
-	_, err = e.ApplySubmit(t.Context(), held, model.AnsweredYes)
+	_, err = e.ApplySubmit(t.Context(), held, model.AnsweredAsked)
 	require.Error(t, err)
 	_, err = e.PlanSubmit(t.Context(), SubmitRequest{Branch: branch, NoCheck: true, Types: []string{"update"}})
 	require.ErrorContains(t, err, `--type "update" is not one of the template's`)

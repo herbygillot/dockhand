@@ -213,9 +213,16 @@ alone still allows Cargo to update the lock. A missing `worksrcpath` directory
 remains a review concern because the Portfile may use it conditionally.
 The `--plan` preview names the hold and both ways to let it go. A hold that asks
 for judgment, such as a changed license or a patch that applies only with fuzz,
-still lets your own submit proceed. Structural blocks, such as missing required
-evidence, someone else's intervening push, or an explicit waiting decision, still
-need resolving.
+still lets your own submit proceed. A source that moved after its check does not:
+where a GitHub tag (`tag-moved`) or a `git.branch` (`source-moved`) names another
+commit now than when the check built the port, the check built a source the
+pull request would no longer ship, so its checksums and its tested-on table
+would be wrong. Submit refuses, with or without `--yes`, and names the ways on:
+a new check, after `dockhand checksums <port>` for a tag's archive, or, where
+you know the move is harmless, `dockhand decide tag-moved -p <port> --because
+"…"` (or `source-moved`), which answers for those two commits. `holds.allow` does not let a moved source go. Structural
+blocks, such as missing required evidence, someone else's intervening push, or
+an explicit waiting decision, still need resolving.
 
 The command pushes your committed branch to the selected fork and opens a pull
 request against `macports/macports-ports`, or updates the pull request already
