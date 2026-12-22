@@ -185,8 +185,19 @@ func (s *Service) ResolveRelease(ctx context.Context, request Request) (_ model.
 	defer func() { err = errors.Join(err, probe.Close()) }()
 	// A release already found upstream, as outdated finds one, is taken as
 	// it is rather than asked for again, and is checked as any is.
+	// One the port is at here, as outdated found it against master for a
+	// branch an update moved since, is the current one, as a version named
+	// at it is (#165): checked as an edit, it found no version input to
+	// select it, and ship stopped at the update stage it had completed
+	// (field testing's note 109, #402). A commit pin moves its commit at
+	// the same version.
 	if request.Release != nil {
-		return *request.Release, probe.CheckRelease(ctx, *request.Release)
+		// The move it was found for is gone: it lowers nothing now.
+		release := *request.Release
+		if !release.NoUpdate && probe.AtRelease(release) {
+			release.NoUpdate, release.CurrentVersion, release.Lowers = true, release.Version, false
+		}
+		return release, probe.CheckRelease(ctx, release)
 	}
 	discovery, err := s.Upstream.Bind(probe)
 	if err != nil {

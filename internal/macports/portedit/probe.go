@@ -1,6 +1,7 @@
 package portedit
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -153,6 +154,28 @@ func (p *VersionProbe) EvaluateVersions(ctx context.Context, values []string) ([
 		results[i] = snapshot.Ports[p.input.target.Name].Version
 	}
 	return results, nil
+}
+
+// AtRelease reports whether the port, as this probe reads it, is at a
+// release found already: its version and its source, the tag or the
+// archive's spelling, in the same repository. Equal versions alone could
+// hide another source, v2.0 and v2_0 evaluating to one 2.0 (Codex's review
+// of #402). A commit pin moves its commit at the same version, and is
+// never at it.
+func (p *VersionProbe) AtRelease(release model.Release) bool {
+	port := p.input.info
+	if release.Pinned || release.Version != port.Version {
+		return false
+	}
+	spec, err := portsource.Interpret(port, portsource.Edit)
+	if err != nil {
+		return false
+	}
+	if spec.Forge == "" {
+		return release.Forge == "" && release.SourceSpelling() == cmp.Or(spec.SourceVersion, port.Version)
+	}
+	source, ok := spec.Pattern.Version(release.Tag)
+	return ok && release.Forge == string(spec.Forge) && release.Instance == spec.Instance && release.Repository == spec.Repository && source == spec.SourceVersion
 }
 
 // CheckRelease applies the stricter edit-fidelity checks after release selection.

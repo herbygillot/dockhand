@@ -450,6 +450,54 @@ func TestAReleaseFoundAlreadyIsCheckedNotFoundAgain(t *testing.T) {
 	require.ErrorIs(t, err, editprep.ErrFidelity, "a release the Portfile can't name is refused, found now or before")
 }
 
+// A release found already for a port whose branch is at it now, as
+// outdated finds one against master for a branch an update moved, is the
+// current one: ship goes on from the update's stage, where checking it as
+// an edit found no version input to select it (field testing's note 109,
+// #402). A commit pin moves its commit at the same version, and stays one.
+func TestAReleaseFoundAlreadyThatThePortIsAtIsCurrent(t *testing.T) {
+	t.Parallel()
+	service, request := versionFixture(t, "setup", "", func(w http.ResponseWriter, r *http.Request) {})
+	service.Upstream.Catalogs[portsource.GitHub] = releaseTagFunc(func(_ context.Context, _, tag string) (forge.Tag, error) {
+		if tag != "v1.0" {
+			return forge.Tag{}, forge.ErrNotFound
+		}
+		return forge.Tag{Name: tag, Commit: strings.Repeat("a", 40)}, nil
+	})
+	request.Version, request.Release = "1.0", nil
+	current, err := service.ResolveRelease(yours(t), request)
+	require.NoError(t, err)
+	require.True(t, current.NoUpdate, "the fixture's port is at 1.0")
+
+	found := current
+	found.NoUpdate, found.CurrentVersion = false, "0.9"
+	request.Release = &found
+	again, err := service.ResolveRelease(yours(t), request)
+	require.NoError(t, err)
+	require.True(t, again.NoUpdate)
+	require.Equal(t, "1.0", again.CurrentVersion)
+	require.Equal(t, found.Tag, again.Tag)
+	// The edit then has nothing to write: update says the port is current,
+	// and ship goes on to commit and check.
+	request.Release, request.Version = &again, again.Requested
+	prepared, err := service.Prepare(yours(t), request)
+	require.NoError(t, err)
+	require.Empty(t, prepared.Files)
+
+	// At the same version, another repository is another source: it is
+	// checked as an edit, as before.
+	other := found
+	other.Repository = "someone/else"
+	request.Release = &other
+	_, err = service.ResolveRelease(yours(t), request)
+	require.Error(t, err, "another repository at the same version isn't the release the port is at")
+	pinned := found
+	pinned.Pinned = true
+	request.Release = &pinned
+	again, _ = service.ResolveRelease(yours(t), request)
+	require.False(t, again.NoUpdate, "a commit pin moves its commit at the same version")
+}
+
 // An option that reads the port's build directory, as a PEP 517 port's
 // build.pre_args, "--wheel --outdir ${workpath}", does, is the same in the
 // two evaluations of an update, each made in a directory of its own:
