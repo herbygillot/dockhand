@@ -266,8 +266,11 @@ crates could not be regenerated from the new lock:
 Wrote the version change to branch omnidiff-0.4.0 for you to finish. cargo.crates and the distfile checksums were not refreshed.
 ```
 
-Read everything it says it left undone. If no attempt could be written, it says
-"No branch was started, and no partial update was written." The result is your manual edit to finish, without
+Read everything it says it left undone. If no attempt could be written in a
+branch it kept, the port's directory is still checked out there, and the
+refusal names the Portfile to edit: `The Portfile to edit:
+~/Source/macports-branches/jq-x1sx/textproc/jq/Portfile`. If no branch was
+kept, it says "No branch was started, and no partial update was written." The result is your manual edit to finish, without
 Dockhand's usual fidelity proof. The original refusal is recorded and shown in
 status, the tidy plan, and the pull request description; unattended publication
 holds on it. `ship`, `bump`, and `serve` do not take this path. Stop if you

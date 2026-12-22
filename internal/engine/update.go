@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -195,8 +196,13 @@ type Update struct {
 	// master as fetched for a plan from master.
 	Base model.ObjectID
 	// Port is the name the Portfile evaluates to.
-	Port          string
-	Before, After PortVersion
+	Port string
+	// Portfile is the port's Portfile in the branch's worktree, checked
+	// out, for an update --hand-edit refused before its attempt was
+	// written: the person edits it by hand (field testing's note 110).
+	// PortfileUnavailable is why it couldn't be checked out, instead.
+	Portfile, PortfileUnavailable string
+	Before, After                 PortVersion
 	// CrossesMajor is an update to a new major version, semgrep's 0.14.0
 	// to 1.179.0, which read as a plain bump (field testing, 2026-10-02).
 	CrossesMajor bool
@@ -642,7 +648,14 @@ func (e *Engine) update(ctx context.Context, request UpdateRequest) (Update, err
 			if startErr := start(); startErr != nil {
 				return Update{}, errors.Join(err, startErr)
 			}
-			return Update{Branch: branch, Base: base, Port: request.Port, Started: true}, err
+			update := Update{Branch: branch, Base: base, Port: request.Port, Started: true}
+			update.Portfile, update.PortfileUnavailable = e.handPortfile(ctx, request, branch)
+			return update, err
+		}
+		if request.HandEdit && request.Start == nil && branch.ID != "" && (errors.Is(err, ErrUnsupported) || errors.Is(err, ErrFidelity)) {
+			update := Update{Branch: branch, Base: base, Port: request.Port}
+			update.Portfile, update.PortfileUnavailable = e.handPortfile(ctx, request, branch)
+			return update, err
 		}
 		return Update{}, err
 	}
@@ -1968,4 +1981,24 @@ func versionOf(versionRevision string) string {
 		}
 	}
 	return versionRevision
+}
+
+// handPortfile is the Portfile an update --hand-edit refused before its
+// attempt leaves for the person to edit, its directory checked out in the
+// branch's worktree, or why it couldn't be; neither for any other update.
+// A refused --hand-edit left a worktree holding _resources alone, and the
+// Portfile took dockhand edit to reach (field testing's note 110).
+func (e *Engine) handPortfile(ctx context.Context, request UpdateRequest, branch model.Branch) (portfile, unavailable string) {
+	if !request.HandEdit || request.Plan || branch.Worktree == "" {
+		return "", ""
+	}
+	directory, err := e.Edit(ctx, branch, request.Port)
+	if err != nil {
+		return "", err.Error()
+	}
+	portfile = filepath.Join(branch.Worktree, directory, "Portfile")
+	if _, err := os.Stat(portfile); err != nil {
+		return "", err.Error()
+	}
+	return portfile, ""
 }

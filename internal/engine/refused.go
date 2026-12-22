@@ -27,7 +27,7 @@ func refusedUpdate(err error, request UpdateRequest, update Update) error {
 		branch = update.Branch.Name
 	}
 	if errors.Is(err, ErrUnsupported) || errors.Is(err, ErrFidelity) {
-		return byHand(err, request, branch, started)
+		return byHand(err, request, branch, started, update.Portfile, update.PortfileUnavailable)
 	}
 	if uncertain := new(UncertainRelease); errors.As(err, &uncertain) {
 		return uncertainRelease(request, uncertain.SetAside, branch, started)
@@ -59,7 +59,7 @@ func refusedUpdate(err error, request UpdateRequest, update Update) error {
 // any other. Advice is given only where it can work: checksums dockhand
 // can't find in the Portfile to edit, it can't refresh either, and prints
 // instead. A plan changes nothing, so it keeps nothing.
-func byHand(err error, request UpdateRequest, branch string, started bool) error {
+func byHand(err error, request UpdateRequest, branch string, started bool, handPortfile, unavailable string) error {
 	port := request.Port
 	reason := refusal.WordsOf(err)
 	unlocated := new(Unlocated)
@@ -129,6 +129,14 @@ func byHand(err error, request UpdateRequest, branch string, started bool) error
 	if request.Action == model.EditUpdate && !request.Unattended && !request.HandEdit && !request.Plan && len(steps) > 0 {
 		attempt := strings.Join(slices.DeleteFunc([]string{"dockhand update", port, request.Version, "--hand-edit"}, func(s string) bool { return s == "" }), " ")
 		steps = append(steps, refusal.Next{External: "or " + attempt + ", which writes dockhand's attempt for you to finish by hand, or concludes the port you finished by hand already"})
+	}
+	// The Portfile --hand-edit asked to edit is named, checked out (field
+	// testing's note 110).
+	switch {
+	case handPortfile != "":
+		words += "\nThe Portfile to edit: " + handPortfile
+	case unavailable != "":
+		words += fmt.Sprintf("\nIts Portfile couldn't be checked out (%s); dockhand edit %s checks it out.", unavailable, port)
 	}
 	return refusal.Wrap(refusal.Unsupported, err, "%s", words).With(kept).Then(steps...)
 }

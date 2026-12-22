@@ -867,3 +867,29 @@ func TestAHandFinishedPortIsSaidAsConcluded(t *testing.T) {
 	require.Contains(t, out, "Concluded jq as yours: jq to 1.8.1: finished by hand. Nothing was written;")
 	require.NotContains(t, out, "Changed:")
 }
+
+// A refused update --hand-edit leaves the port's directory checked out
+// and names its Portfile, which the person edits: bazel's left a worktree
+// holding _resources alone, and the Portfile took dockhand edit to reach
+// (field testing's note 110).
+func TestARefusedHandEditChecksOutThePortfile(t *testing.T) {
+	t.Parallel()
+	w := cmdtest.NewWorld(t)
+	cmdtest.Versioned(t, w)
+	cmdtest.Stands(t).Preparer = func(*engine.Engine) engine.Preparer { return cmdtest.Refuser{} }
+	_, _, err := cmdtest.Dockhand(t, "update", "jq", "1.8.1", "--hand-edit", "--new")
+	require.ErrorContains(t, err, "Could not update jq automatically")
+	dirs, _ := filepath.Glob(filepath.Join(w.Home, "Source", "macports-branches", "jq-*"))
+	require.Len(t, dirs, 1)
+	portfile := filepath.Join(dirs[0], "textproc", "jq", "Portfile")
+	require.FileExists(t, portfile, "the port's directory is checked out")
+	require.ErrorContains(t, err, "The Portfile to edit: "+portfile)
+
+	// On a branch already started, too.
+	cmdtest.Setenv(t, "MACPORTS_TREE", dirs[0])
+	testsupport.Git(t, dirs[0], "sparse-checkout", "set", "_resources")
+	require.NoFileExists(t, portfile)
+	_, _, err = cmdtest.Dockhand(t, "update", "jq", "1.8.1", "--hand-edit")
+	require.ErrorContains(t, err, "The Portfile to edit: "+portfile)
+	require.FileExists(t, portfile)
+}
