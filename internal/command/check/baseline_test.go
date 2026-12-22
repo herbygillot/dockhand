@@ -43,7 +43,7 @@ func TestBaselineComparesWithTheBase(t *testing.T) {
 	require.Regexp(t, "jq-update · baseline at master [0-9a-f]{7}: jq\n", previewed)
 	require.Contains(t, previewed, "Also        jq\nProvider    command · tests where declared\n")
 	next("passed")
-	out, _, err = cmdtest.Dockhand(t, "check", "--baseline")
+	out, _, err = cmdtest.Dockhand(t, "check", "--baseline", "--yes")
 	require.NoError(t, err, "a baseline is evidence, and never fails")
 	require.Regexp(t, "jq-update · baseline at master [0-9a-f]{7}: jq\n", out)
 	require.Contains(t, out, "\njq · command\n", "the heading named master's commit")
