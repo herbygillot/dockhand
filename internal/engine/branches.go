@@ -1014,6 +1014,18 @@ func (e *Engine) BranchPath(ctx context.Context, branch model.Branch) (string, e
 // checkOutAgain recreates a managed branch's worktree that clean removed,
 // or that went missing, as start makes one: sparse, holding _resources
 // and the ports the branch changes. A worktree that is there is left alone.
+// checkedOutNowhere is, for a plan, a managed branch's committed head and
+// its tree when clean removed its worktree and its Git branch is still
+// there: a plan reads the branch from there and checks nothing out again
+// (#408); gone is false otherwise, and the caller checks out as it would.
+func (e *Engine) checkedOutNowhere(ctx context.Context, branch model.Branch) (head, tree string, gone bool) {
+	if !branch.Managed || branch.Worktree == "" || exists(branch.Worktree) {
+		return "", "", false
+	}
+	head, tree, err := e.Repo.Branch(ctx, branch.Name)
+	return head, tree, err == nil
+}
+
 func (e *Engine) checkOutAgain(ctx context.Context, branch model.Branch) error {
 	if exists(branch.Worktree) {
 		return nil

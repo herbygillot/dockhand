@@ -614,13 +614,17 @@ func (e *Engine) PlanSubmit(ctx context.Context, request SubmitRequest) (SubmitP
 	if err != nil {
 		return plan, err
 	}
-	worktree, err := e.worktree(ctx, branch)
-	if err != nil {
-		return plan, err
-	}
-	head, final, err := worktree.WorkingTree(ctx)
-	if err != nil {
-		return plan, err
+	// A branch clean took the worktree of is planned from its committed
+	// head, which is all there is to submit, and isn't checked out again.
+	worktree := e.Repo
+	head, final, gone := e.checkedOutNowhere(ctx, branch)
+	if !gone {
+		if worktree, err = e.worktree(ctx, branch); err != nil {
+			return plan, err
+		}
+		if head, final, err = worktree.WorkingTree(ctx); err != nil {
+			return plan, err
+		}
 	}
 	trees, err := worktree.CommitTrees(ctx, []string{head, string(branch.Base)})
 	if err != nil {

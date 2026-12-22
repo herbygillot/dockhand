@@ -281,7 +281,8 @@ port yourself, where your Portfile declares the version the update asks, the
 one you type or else the one the branch was started or shipped for, or, with
 none asked, a version other than master's, it writes nothing and asks the
 refused update nothing again: it records the hand edit at that version, `jq to
-1.8.1: finished by hand`. A changed file alone, or a version dockhand can't
+1.8.1: finished by hand`; with `--plan` it says what it would conclude, `Would
+conclude jq as yours: …`, and records nothing. A changed file alone, or a version dockhand can't
 read, doesn't conclude it: it writes dockhand's attempt instead. Either way the branch's ask for that port is done, so
 `check --yes` goes on, a later `ship -b` leaves the port as you wrote it and
 prepares only the branch's other ports, and the check still builds what you

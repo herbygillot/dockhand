@@ -3,12 +3,15 @@ package author
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"github.com/herbygillot/dockhand/internal/macports/portfile"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -892,4 +895,88 @@ func TestARefusedHandEditChecksOutThePortfile(t *testing.T) {
 	_, _, err = cmdtest.Dockhand(t, "update", "jq", "1.8.1", "--hand-edit")
 	require.ErrorContains(t, err, "The Portfile to edit: "+portfile)
 	require.FileExists(t, portfile)
+}
+
+// A plan changes nothing: update --plan --hand-edit on a port finished by
+// hand says what it would conclude, and writes no decision, no
+// conclusion, and no file (architecture's read of #407's review).
+func TestAHandEditPlanConcludesNothing(t *testing.T) {
+	t.Parallel()
+	w := cmdtest.NewWorld(t)
+	cmdtest.Versioned(t, w)
+	cmdtest.Stands(t).Preparer = func(*engine.Engine) engine.Preparer { return cmdtest.Refuser{} }
+	_, _, err := cmdtest.Dockhand(t, "start", "jq-plan")
+	require.NoError(t, err)
+	dir := filepath.Join(w.Home, "Source", "macports-branches", "jq-plan")
+	cmdtest.Setenv(t, "MACPORTS_TREE", dir)
+	_, _, err = cmdtest.Dockhand(t, "update", "jq", "1.8.1")
+	require.ErrorContains(t, err, "Could not update jq automatically")
+	testsupport.Git(t, dir, "sparse-checkout", "add", "textproc/jq")
+	testsupport.WriteFiles(t, dir, map[string]string{"textproc/jq/Portfile": "name jq\nversion 1.8.1\n# finished by hand\n"})
+	snapshot := func() string {
+		files := testsupport.Git(t, dir, "status", "--porcelain=v2", "--untracked-files=all")
+		sparse := testsupport.Git(t, dir, "sparse-checkout", "list")
+		data, err := os.ReadFile(filepath.Join(dir, "textproc/jq/Portfile"))
+		require.NoError(t, err)
+		return files + sparse + string(data)
+	}
+	database := filepath.Join(w.Home, ".dockhand", "dockhand.db")
+	before, tables := snapshot(), dumpTables(t, database)
+	out, _, err := cmdtest.Dockhand(t, "update", "jq", "1.8.1", "--hand-edit", "--plan")
+	require.NoError(t, err)
+	require.Equal(t, before, snapshot(), "no file changed")
+	require.Equal(t, tables, dumpTables(t, database), "no record written: no decision, no conclusion, no event")
+	require.Contains(t, out, "Would conclude jq as yours: jq to 1.8.1: finished by hand.")
+	require.NotContains(t, out, "Concluded")
+
+	out, _, err = cmdtest.Dockhand(t, "update", "jq", "1.8.1", "--hand-edit")
+	require.NoError(t, err)
+	require.Contains(t, out, "Concluded jq as yours")
+}
+
+// planMayTouch are the tables a plan may write, as every command does or
+// as a plan is documented to: the session rows each command's run
+// registers, SQLite's own, and the network holds a submit plan records.
+// Any other table, one added later too, is compared whole.
+var planMayTouch = []string{"sessions", "leases", "sqlite_sequence", "sqlite_stat1", "sqlite_stat4", "network_holds"}
+
+// dumpTables is every table of the database but planMayTouch, row by
+// row, read only.
+func dumpTables(t *testing.T, path string) map[string][]string {
+	t.Helper()
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
+	require.NoError(t, err)
+	defer db.Close()
+	rows, err := db.Query("SELECT name FROM sqlite_master WHERE type = 'table'")
+	require.NoError(t, err)
+	var names []string
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		if !slices.Contains(planMayTouch, name) {
+			names = append(names, name)
+		}
+	}
+	require.NoError(t, rows.Err())
+	rows.Close()
+	dump := map[string][]string{}
+	for _, name := range names {
+		rows, err := db.Query(`SELECT * FROM "` + name + `"`)
+		require.NoError(t, err)
+		columns, err := rows.Columns()
+		require.NoError(t, err)
+		for rows.Next() {
+			values := make([]any, len(columns))
+			pointers := make([]any, len(columns))
+			for i := range values {
+				pointers[i] = &values[i]
+			}
+			require.NoError(t, rows.Scan(pointers...))
+			dump[name] = append(dump[name], fmt.Sprint(values...))
+		}
+		require.NoError(t, rows.Err())
+		rows.Close()
+		slices.Sort(dump[name])
+	}
+	return dump
 }

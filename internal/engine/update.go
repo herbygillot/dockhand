@@ -41,9 +41,10 @@ import (
 // nothing (field testing's cleanup, af03bbab: pgdog, reposurgeon, and
 // termusic each left an empty branch status listed for hours). The one
 // decision of it, for serve's ship and the command's (the architecture
-// review of 5897a82, R3-11).
+// review of 5897a82, R3-11). A plan starts none: it changes nothing
+// (#408).
 func (r UpdateRequest) HandBranch() bool {
-	return r.Start != nil && !r.Unattended && !r.Batch
+	return r.Start != nil && !r.Unattended && !r.Batch && !r.Plan
 }
 
 // UpdateRequest asks to edit one port's files in a branch's worktree.
@@ -1263,6 +1264,11 @@ func (e *Engine) updateSource(ctx context.Context, request UpdateRequest) (*git.
 		}
 		return e.Repo, trees[string(master)], master, nil
 	}
+	// A plan checks nothing out: one of a branch whose worktree clean
+	// removed is of its committed head (#408).
+	if _, tree, gone := e.checkedOutNowhere(ctx, request.Branch); request.Plan && gone {
+		return e.Repo, tree, request.Branch.Base, nil
+	}
 	worktree, err := e.worktree(ctx, request.Branch)
 	if err != nil {
 		return nil, "", "", err
@@ -1851,6 +1857,11 @@ func (e *Engine) concludeByHand(ctx context.Context, request UpdateRequest, bran
 	update := Update{Port: request.Port, Branch: branch, Applied: false}
 	update.After.Version = version
 	update.HandEdit = fmt.Sprintf("%s to %s: finished by hand", request.Port, version)
+	// A plan says what it would conclude and writes nothing: it wrote the
+	// decision and concluded the version (#408).
+	if request.Plan {
+		return update, nil
+	}
 	err := e.lockedBranch(ctx, branch.ID, branch.Name, func(ctx context.Context, current model.Branch, _ *heldLock) error {
 		update.Branch = current
 		// No attempt was written, so its digest is of none, which the

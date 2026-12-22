@@ -157,3 +157,69 @@ func portsOf(targets []model.RequestTarget) []string {
 	}
 	return ports
 }
+
+// A plan writes nothing: of a port finished by hand it says what it would
+// conclude, recording no decision and concluding nothing, and a refused
+// plan with a branch to start starts none (#408).
+func TestAPlanConcludesAndStartsNothing(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	e, p := f.withPreparer(t)
+	p.refused = ErrUnsupported.Because("only direct HTTP(S) or FTP master sites are supported")
+	release := model.Release{ReleaseSelection: model.ReleaseSelection{Requested: "1.8.1"}, Version: "1.8.1", Forge: "github", Tag: "jq-1.8.1"}
+
+	branch, err := e.Start(t.Context(), StartRequest{Name: "jq-planned"})
+	require.NoError(t, err)
+	testsupport.Git(t, branch.Worktree, "sparse-checkout", "add", "textproc/jq")
+	testsupport.WriteFiles(t, branch.Worktree, map[string]string{"textproc/jq/Portfile": "name jq\nversion 1.8.1\n"})
+	update, err := e.Update(t.Context(), UpdateRequest{Branch: reread(t, e, branch.ID), Action: model.EditUpdate, Port: "jq", Version: "1.8.1", Release: &release, HandEdit: true, Plan: true})
+	require.NoError(t, err)
+	require.Equal(t, "jq to 1.8.1: finished by hand", update.HandEdit, "what it would conclude")
+	status, err := e.BranchStatus(t.Context(), reread(t, e, branch.ID))
+	require.NoError(t, err)
+	require.Empty(t, status.HandEdits, "no decision recorded")
+
+	before, err := e.OpenBranches(t.Context())
+	require.NoError(t, err)
+	_, err = e.Update(t.Context(), UpdateRequest{Start: &StartRequest{Name: "jq-plan-new"}, Action: model.EditUpdate, Port: "jq", Version: "1.8.1", Release: &release, Plan: true})
+	require.NotNil(t, refusal.Of(err))
+	after, err := e.OpenBranches(t.Context())
+	require.NoError(t, err)
+	require.Len(t, after, len(before), "no branch started")
+}
+
+// A plan of a branch whose worktree is gone checks nothing out: it plans
+// on the branch's committed head (#408).
+func TestAPlanChecksNothingOut(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	e, _ := f.withPreparer(t)
+	branch, err := e.Start(t.Context(), StartRequest{Name: "jq-gone"})
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(branch.Worktree))
+	update, err := e.Update(t.Context(), UpdateRequest{Branch: reread(t, e, branch.ID), Action: model.EditUpdate, Port: "jq", Version: "1.8.1", Plan: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, update.Diff, "planned")
+	require.NoDirExists(t, branch.Worktree, "nothing checked out")
+}
+
+// A submit plan of a branch clean took the worktree of reads its committed
+// head, the same plan as with the worktree there, and checks nothing out
+// again (#408).
+func TestASubmitPlanChecksNothingOut(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	e, _ := f.withPreparer(t)
+	f.withFork(t, e)
+	branch := committedUpdate(t, e)
+	there, err := e.PlanSubmit(t.Context(), SubmitRequest{Branch: branch, NoCheck: true})
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(branch.Worktree))
+	gone, err := e.PlanSubmit(t.Context(), SubmitRequest{Branch: reread(t, e, branch.ID), NoCheck: true})
+	require.NoError(t, err)
+	require.NoDirExists(t, branch.Worktree, "nothing checked out")
+	require.Equal(t, there.Commit, gone.Commit)
+	require.Equal(t, there.Tree, gone.Tree)
+	require.Equal(t, there.Title, gone.Title)
+	require.Equal(t, there.Body, gone.Body)
+}

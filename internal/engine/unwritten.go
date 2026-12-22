@@ -412,6 +412,12 @@ func (e *Engine) SayUnsettled(ctx context.Context, branch model.Branch, settlerF
 	}); err != nil || len(unwritten) == 0 {
 		return err
 	}
+	if _, _, gone := e.checkedOutNowhere(ctx, branch); gone {
+		for _, edit := range unwritten {
+			progress.Report(ctx, "%s was recorded before its files were written: settling it checks %s out again first (not done in a plan)", edit.Subject, branch.ShortName())
+		}
+		return nil
+	}
 	worktree, err := e.worktree(ctx, branch)
 	if err != nil {
 		return err

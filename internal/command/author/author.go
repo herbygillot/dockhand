@@ -750,6 +750,11 @@ func Author(ctx context.Context, s *settings.Settings, streams term.Streams, whe
 			fmt.Fprintln(out, "  MacPorts' builders check those releases after merge.")
 		}
 	}
+	if request.Plan && update.HandEdit != "" && !update.Applied {
+		// A plan of a port finished by hand concludes nothing (#408).
+		fmt.Fprintf(out, "Would conclude %s as yours: %s. Plan, nothing changed.\n", update.Port, update.HandEdit)
+		return branch, update, nil
+	}
 	if request.Plan {
 		// The diff is written raw: wrapped, a Portfile's long lines broke
 		// (#93, #94).
