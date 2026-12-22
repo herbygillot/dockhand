@@ -70,9 +70,12 @@ func (r *Repository) ReadRef(ctx context.Context, name string) (RefValue, error)
 	if ref, ok := refs[name]; ok {
 		return ref, nil
 	}
-	_, err = r.output(ctx, "show-ref", "--exists", name)
+	// show-ref --verify, which Git 2.40 has, where --exists needs 2.43
+	// (#403): it exits 1 for a ref that isn't there, and 128 for one that
+	// is but can't be read, as one naming a missing object.
+	_, err = r.output(ctx, "show-ref", "--verify", "--quiet", name)
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 2 && ctx.Err() == nil {
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && ctx.Err() == nil {
 		return RefValue{}, nil
 	}
 	if err != nil {

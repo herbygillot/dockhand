@@ -117,3 +117,36 @@ func TestBranchLockSurvivesDriverExitWhileGitStillRuns(t *testing.T) {
 	defer cancel2()
 	require.NoError(t, repo.WithBranchLock(ctx2, "candidate", func(context.Context) error { return nil }))
 }
+
+// ReadRef tells a ref that isn't there from a reading that failed, by
+// Git 2.40's show-ref --verify, where --exists needs 2.43 (#403): one
+// absent is the zero value; a show-ref that fails otherwise, as Git
+// exiting 128, an error.
+func TestReadRefTellsAbsentFromFailed(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	testsupport.Git(t, root, "init", "--quiet")
+	testsupport.Git(t, root, "commit", "--quiet", "--allow-empty", "-m", "first")
+	repo, err := git.Open(t.Context(), root, git.Program{Env: testsupport.GitEnv(t)})
+	require.NoError(t, err)
+	absent, err := repo.ReadRef(t.Context(), "refs/heads/absent")
+	require.NoError(t, err)
+	require.Equal(t, git.RefValue{}, absent)
+
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	failing := filepath.Join(t.TempDir(), "git")
+	testsupport.WriteExecutable(t, failing, "#!/bin/sh\nfor a; do [ \"$a\" = show-ref ] && { echo 'fatal: cannot read' >&2; exit 128; }; done\nexec "+real+" \"$@\"\n")
+	repo.Executable = failing
+	_, err = repo.ReadRef(t.Context(), "refs/heads/absent")
+	require.Error(t, err, "a reading that failed isn't an absent ref")
+
+	// Git 2.40 has no show-ref --exists, and says so as an unknown
+	// option, exiting 129.
+	older := filepath.Join(t.TempDir(), "git")
+	testsupport.WriteExecutable(t, older, "#!/bin/sh\nfor a; do [ \"$a\" = --exists ] && { echo \"error: unknown option 'exists'\" >&2; exit 129; }; done\nexec "+real+" \"$@\"\n")
+	repo.Executable = older
+	absent, err = repo.ReadRef(t.Context(), "refs/heads/absent")
+	require.NoError(t, err, "read by what Git 2.40 has")
+	require.Equal(t, git.RefValue{}, absent)
+}
