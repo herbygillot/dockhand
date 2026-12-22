@@ -12,6 +12,7 @@ import (
 	"github.com/herbygillot/dockhand/internal/git"
 	"github.com/herbygillot/dockhand/internal/macos"
 	"github.com/herbygillot/dockhand/internal/macports/commitmsg"
+	"github.com/herbygillot/dockhand/internal/macports/commitrules"
 	"github.com/herbygillot/dockhand/internal/macports/portfile"
 	"github.com/herbygillot/dockhand/internal/model"
 	"github.com/herbygillot/dockhand/internal/prose"
@@ -121,7 +122,7 @@ func (e *Engine) declareTidy(ctx context.Context, plan *TidyPlan) error {
 		}
 		lines = append(lines, d.Evidence+".")
 	}
-	group := TidyGroup{Ports: ports, Message: commitmsg.Compose(strings.Join(ports, ", ")+": declare "+prose.And(libraries), strings.Join(lines, "\n"), nil, nil, true),
+	group := TidyGroup{Ports: ports, Message: declareMessage(ports, libraries, lines),
 		Author: author, Working: true, Notes: lines}
 	for _, edit := range edits {
 		group.Paths = append(group.Paths, edit.Path)
@@ -204,4 +205,11 @@ func environmentsWords(environments []model.Environment) string {
 		words = append(words, macos.Describe(environment.Platform))
 	}
 	return prose.And(words)
+}
+
+// declareMessage is the commit tidy writes declaring libraries a check
+// found linked: "jq: declare oniguruma", its body the evidence, wrapped
+// as the commit rules ask (#404).
+func declareMessage(ports, libraries, evidence []string) string {
+	return commitmsg.Compose(strings.Join(ports, ", ")+": declare "+prose.And(libraries), commitrules.Wrap(strings.Join(evidence, "\n")), nil, nil, true)
 }

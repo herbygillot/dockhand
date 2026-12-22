@@ -271,3 +271,25 @@ func TestATicketLineWrittenAsATrailerIsOne(t *testing.T) {
 	findings = CheckCommits([]Commit{{ID: "a", Message: "commons-lang3: update to 3.18.0\n\nThis was https://trac.macports.org/ticket/63375.\n\nSee: https://trac.macports.org/ticket/63375\n", Ports: []string{"commons-lang3"}}})
 	require.NotContains(t, codes(findings), "ticket-trailer", "a trailer cites it too")
 }
+
+// A body dockhand writes wraps where body-wrap asks, a list item's
+// continuation under its text, and leaves the lines the rule lets run
+// long (#404).
+func TestWrapWrapsWhatBodyWrapFlags(t *testing.T) {
+	t.Parallel()
+	long := "check-1204's builds of nushell on macOS 26 (arm64) link libcurl.4.dylib from curl, which the Portfile didn't declare."
+	url := "https://github.com/nushell/nushell/compare/0.117.0...0.118.0-with-a-name-that-runs-long-enough"
+	trailer := "Release: https://github.com/nushell/nushell/releases/tag/0.118.0-with-a-name-that-runs-long"
+	wrapped := Wrap(long + "\n- " + long + "\n" + url + "\n" + trailer + "\nshort")
+	require.Empty(t, CheckCommits([]Commit{{ID: "abc1234", Message: "nushell: declare curl\n\n" + wrapped + "\n"}}))
+	lines := strings.Split(wrapped, "\n")
+	require.True(t, strings.HasPrefix(lines[2], "- check-1204"))
+	require.True(t, strings.HasPrefix(lines[3], "  "), "a list item's continuation hangs under its text")
+	require.Contains(t, lines, url)
+	require.Contains(t, lines, trailer)
+	require.Equal(t, "short", lines[len(lines)-1])
+	require.Equal(t, "short", Wrap("short"))
+	for _, line := range strings.Split(Wrap("\t"+long), "\n") {
+		require.True(t, strings.HasPrefix(line, "\t"), "a tab's indent is kept: %q", line)
+	}
+}

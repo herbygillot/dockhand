@@ -20,6 +20,7 @@ import (
 	"github.com/herbygillot/dockhand/internal/macports"
 	"github.com/herbygillot/dockhand/internal/macports/portfile"
 	"github.com/herbygillot/dockhand/internal/model"
+	"github.com/herbygillot/dockhand/internal/prose"
 )
 
 // Severity is how much a finding matters.
@@ -572,3 +573,38 @@ func optionValue(info macports.PortInfo, option string) (string, bool) {
 	value, ok := info.Options[option]
 	return value, ok
 }
+
+// Wrap is a body dockhand writes, wrapped as body-wrap asks: each line
+// over MaxBody is broken between words, but for one the rule lets run
+// long, a URL alone or a trailer whose value ends in one. A list item's
+// continuation lines are indented under its text. A tidy commit's
+// "declare" body ran its evidence on one line each, and submit flagged
+// dockhand's own commit (field testing's note 108, #404).
+func Wrap(body string) string {
+	lines := strings.Split(body, "\n")
+	var wrapped []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if utf8.RuneCountInString(line) <= MaxBody || longURL.MatchString(trimmed) || urlTrailer.MatchString(trimmed) {
+			wrapped = append(wrapped, line)
+			continue
+		}
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		hang := indent
+		if marker := listMarker.FindString(trimmed); marker != "" {
+			hang += strings.Repeat(" ", len(marker))
+		}
+		width := max(MaxBody-utf8.RuneCountInString(hang), MaxBody/2)
+		for i, part := range strings.Split(prose.Wrap(trimmed, width), "\n") {
+			if i == 0 {
+				wrapped = append(wrapped, indent+part)
+			} else {
+				wrapped = append(wrapped, hang+part)
+			}
+		}
+	}
+	return strings.Join(wrapped, "\n")
+}
+
+// listMarker is a list item's marker and the space after it: "- ", "* ".
+var listMarker = regexp.MustCompile(`^[-*]\s+`)

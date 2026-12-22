@@ -1064,7 +1064,7 @@ func TestTidyRestyleWritesPathStyleDependencies(t *testing.T) {
 	require.Empty(t, plan.NotRestyled)
 	require.NotNil(t, plan.PathStyle)
 	require.Equal(t, "zdemo: path-style dependencies", plan.PathStyle.Subject())
-	require.Contains(t, plan.PathStyle.Message, "Writes pkgconfig as path:bin/pkg-config:pkgconfig, which pkgconf satisfies too.")
+	require.Contains(t, plan.PathStyle.Message, "Writes pkgconfig as path:bin/pkg-config:pkgconfig, which pkgconf\nsatisfies too.", "wrapped as the commit rules ask (#404)")
 	require.Equal(t, []string{"rewritten by --restyle, each port depending on the same ports"}, plan.PathStyle.Notes)
 	var subjects []string
 	for _, group := range plan.Series() {

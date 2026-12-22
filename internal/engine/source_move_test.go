@@ -22,7 +22,7 @@ func TestAMovedSourceIsSaidInTheFixedLineAndTheCommitBody(t *testing.T) {
 	require.Equal(t, "github.tarball_from tarball is now archive, GitHub's archive of the tag, with the checksums the update made", sourceMovedWords(model.SourceMove{From: "tarball", To: "archive"}))
 
 	edits := []model.Edit{{Directory: "editors/mindforger", Kind: model.EditUpdate, Release: &model.Release{ReleaseSelection: model.ReleaseSelection{CurrentVersion: "2.0.0"}, Version: "2.5.0"}, Source: &moved}}
-	require.Equal(t, "Updates from 2.0.0.\nFetches release 2.5.0's mindforger_2.5.0_tarball.tgz, which carries the repository's Git submodules (deps/cmark-gfm), instead of a Git checkout.", chainBody(edits, "editors/mindforger"))
+	require.Equal(t, "Updates from 2.0.0.\nFetches release 2.5.0's mindforger_2.5.0_tarball.tgz, which carries the\nrepository's Git submodules (deps/cmark-gfm), instead of a Git checkout.", chainBody(edits, "editors/mindforger"))
 	require.Equal(t, "fixture", sourceMoves(append(edits, model.Edit{Directory: "devel/fixture", Port: "fixture", Source: &model.SourceMove{From: "tarball", To: "archive"}}))[1].Port)
 }
 

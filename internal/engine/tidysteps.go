@@ -8,6 +8,7 @@ import (
 
 	"github.com/herbygillot/dockhand/internal/git"
 	"github.com/herbygillot/dockhand/internal/macports/commitmsg"
+	"github.com/herbygillot/dockhand/internal/macports/commitrules"
 	"github.com/herbygillot/dockhand/internal/model"
 )
 
@@ -117,10 +118,7 @@ func stepGroups(steps []updateStep, whole TidyGroup, working []string, closes []
 		case i == 0:
 			group.Combines = whole.Combines
 		}
-		body := ""
-		if step.update.Release != nil {
-			body = step.update.Release.CommitBody()
-		}
+		body := stepBody(step.update)
 		var tickets []string
 		if i == len(steps)-1 {
 			tickets = closes
@@ -136,4 +134,13 @@ func stepGroups(steps []updateStep, whole TidyGroup, working []string, closes []
 		groups = append(groups, group)
 	}
 	return groups, nil
+}
+
+// stepBody is the body of a commit tidy writes for one update of a
+// sequence: its release's, wrapped as the commit rules ask (#404).
+func stepBody(update model.Edit) string {
+	if update.Release == nil {
+		return ""
+	}
+	return commitrules.Wrap(update.Release.CommitBody())
 }

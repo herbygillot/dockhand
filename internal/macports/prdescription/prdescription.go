@@ -201,7 +201,8 @@ type HTTPSSwitch struct {
 func (facts Facts) httpsLines() []string {
 	var lines []string
 	for _, switched := range append(slices.Clone(facts.Sources), facts.HTTPS...) {
-		if len(facts.Commits) == 1 && strings.Contains(commitBody(facts.Commits[0].Message), switched.Line) {
+		// Compared as words: tidy wraps the body the line is in (#404).
+		if len(facts.Commits) == 1 && strings.Contains(comparable(commitBody(facts.Commits[0].Message)), comparable(switched.Line)) {
 			continue
 		}
 		lines = append(lines, "**"+switched.Port+"**: "+switched.Line)
@@ -910,10 +911,19 @@ func SaysNothing(facts Facts) bool {
 // Description (field testing, grafana 13.2.4, #35488).
 func NoteRepeatsCommits(facts Facts) bool {
 	said := map[string]bool{}
+	var paragraphs []string
 	for _, commit := range facts.Commits {
-		for _, line := range strings.Split(commitBody(commit.Message), "\n") {
+		// A body's lines, and its paragraphs read whole: a sentence
+		// dockhand wrapped is said again by a note line giving it on one
+		// (#404).
+		var paragraph []string
+		for _, line := range append(strings.Split(commitBody(commit.Message), "\n"), "") {
 			if line = comparable(line); line != "" && !trailer.MatchString(line) {
 				said[line] = true
+				paragraph = append(paragraph, line)
+			} else if len(paragraph) > 0 {
+				paragraphs = append(paragraphs, " "+strings.Join(paragraph, " ")+" ")
+				paragraph = nil
 			}
 		}
 	}
@@ -921,7 +931,10 @@ func NoteRepeatsCommits(facts Facts) bool {
 	for _, line := range strings.Split(facts.Note, "\n") {
 		if line = comparable(line); line != "" {
 			lines++
-			if said[line] {
+			// A line within a paragraph is one sentence or more of it, not
+			// a word or two that happen to be there too.
+			within := len(strings.Fields(line)) >= 5 && slices.ContainsFunc(paragraphs, func(p string) bool { return strings.Contains(p, " "+line+" ") })
+			if said[line] || within {
 				repeated++
 			}
 		}

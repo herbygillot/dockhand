@@ -31,7 +31,7 @@ func TestTidyDeclaresWhatTheCheckFoundLinked(t *testing.T) {
 	require.NotNil(t, plan.Declare)
 	require.Equal(t, "jq: declare xz", plan.Declare.Subject())
 	require.Contains(t, plan.Declare.Message, "check-1's builds of jq on")
-	require.Contains(t, plan.Declare.Message, "link liblzma.5.dylib from xz, which the Portfile didn't declare.")
+	require.Contains(t, plan.Declare.Message, "link liblzma.5.dylib from xz, which the\nPortfile didn't declare.", "wrapped as the commit rules ask (#404)")
 	require.Equal(t, plan.Declare.Subject(), plan.Series()[len(plan.Series())-1].Subject(), "after the branch's own commits")
 
 	candidates, _, err := e.serveCandidates(t.Context())

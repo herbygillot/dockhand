@@ -1014,7 +1014,9 @@ func chainBody(edits []model.Edit, directory string) string {
 	if line := httpsLine(edits, directory); line != "" {
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n")
+	// Wrapped as the commit rules ask: a source line runs past the
+	// width (#404).
+	return commitrules.Wrap(strings.Join(lines, "\n"))
 }
 
 // sourceLine says the move of a GitHub port's source a directory's newest

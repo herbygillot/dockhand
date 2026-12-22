@@ -511,3 +511,14 @@ func TestAnEarlierPassNamesEveryFileAndWhatHappenedToIt(t *testing.T) {
 	spaced := Owned(Facts{TestedOn: TestedOn{NoCheck: true, EarlierPass: &EarlierPass{Check: "check-799", Commit: "1a2b3c4", Files: []ChangedFile{{Path: " notes.txt ", Change: FileAdded}}}}})
 	require.Contains(t, spaced, "- `\" notes.txt \"` added\n")
 }
+
+// A source move the one commit's body gives wrapped, as tidy writes it,
+// isn't said again as a line of its own, and a note giving it on one line
+// repeats the body (#404).
+func TestAWrappedBodyLineIsSaidOnce(t *testing.T) {
+	line := "Fetches release 2.5.0's mindforger_2.5.0_tarball.tgz, which carries the repository's Git submodules (deps/cmark-gfm), instead of a Git checkout."
+	commit := Commit{ID: "abc1234", Message: "mindforger: update to 2.5.0\n\nUpdates from 2.0.0.\nFetches release 2.5.0's mindforger_2.5.0_tarball.tgz, which carries the\nrepository's Git submodules (deps/cmark-gfm), instead of a Git checkout.\n"}
+	facts := Facts{Commits: []Commit{commit}, Sources: []HTTPSSwitch{{Port: "mindforger", Line: line}}}
+	require.Empty(t, facts.httpsLines())
+	require.True(t, NoteRepeatsCommits(Facts{Commits: []Commit{commit}, Note: line}))
+}

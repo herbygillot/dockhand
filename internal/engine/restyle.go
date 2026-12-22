@@ -79,7 +79,7 @@ func (e *Engine) restyleTidy(ctx context.Context, plan *TidyPlan) error {
 	}
 	author.When = e.now()
 	slices.Sort(names)
-	group := TidyGroup{Ports: names, Message: commitmsg.Compose(strings.Join(names, ", ")+": whitespace", "", nil, nil, true), Author: author, Working: true,
+	group := TidyGroup{Ports: names, Message: whitespaceMessage(names), Author: author, Working: true,
 		Notes: []string{"restyled whole by --restyle, each port evaluating as it did"}}
 	for _, edit := range edits {
 		group.Paths = append(group.Paths, edit.Path)
@@ -186,8 +186,7 @@ func (e *Engine) pathStyleTidy(ctx context.Context, plan *TidyPlan) error {
 	}
 	author.When = e.now()
 	slices.Sort(names)
-	body := "Writes " + prose.And(rewrites) + "."
-	group := TidyGroup{Ports: names, Message: commitmsg.Compose(strings.Join(names, ", ")+": path-style dependencies", body, nil, nil, true), Author: author, Working: true,
+	group := TidyGroup{Ports: names, Message: pathStyleMessage(names, rewrites), Author: author, Working: true,
 		Notes: []string{"rewritten by --restyle, each port depending on the same ports"}}
 	for _, edit := range edits {
 		group.Paths = append(group.Paths, edit.Path)
@@ -245,4 +244,17 @@ func (e *Engine) pathStyleEvaluates(ctx context.Context, families FamilyReader, 
 		}
 	}
 	return ""
+}
+
+// whitespaceMessage is the commit tidy --restyle writes restyling ports
+// whole.
+func whitespaceMessage(names []string) string {
+	return commitmsg.Compose(strings.Join(names, ", ")+": whitespace", "", nil, nil, true)
+}
+
+// pathStyleMessage is the commit tidy --restyle writes rewriting ports'
+// dependencies in the path style, its body what it wrote, wrapped as the
+// commit rules ask (#404).
+func pathStyleMessage(names, rewrites []string) string {
+	return commitmsg.Compose(strings.Join(names, ", ")+": path-style dependencies", commitrules.Wrap("Writes "+prose.And(rewrites)+"."), nil, nil, true)
 }
