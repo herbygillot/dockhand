@@ -7,6 +7,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/herbygillot/dockhand/internal/editprep"
+	"github.com/herbygillot/dockhand/internal/forge"
+	"github.com/herbygillot/dockhand/internal/forge/forgetest"
 	"github.com/herbygillot/dockhand/internal/model"
 	"github.com/herbygillot/dockhand/internal/refusal"
 	"github.com/herbygillot/dockhand/internal/testsupport"
@@ -222,4 +225,55 @@ func TestASubmitPlanChecksNothingOut(t *testing.T) {
 	require.Equal(t, there.Tree, gone.Tree)
 	require.Equal(t, there.Title, gone.Title)
 	require.Equal(t, there.Body, gone.Body)
+}
+
+// An update --hand-edit --follow-moves whose move dockhand can't write,
+// github.setup's owner a Tcl substitution, refused after its edit was
+// prepared, keeps the branch's Portfile checked out to edit, as the
+// edit's own refusal does (#407's follow-up).
+func TestAHandEditFollowRefusedNamesThePortfile(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	testsupport.WriteFiles(t, f.upstream, map[string]string{"textproc/jq/Portfile": "name jq\nversion 1.7.1\nset owner returntocorp\ngithub.setup ${owner} semgrep 1.7.1 v\n"})
+	testsupport.Git(t, f.upstream, "add", "-A")
+	testsupport.Git(t, f.upstream, "commit", "-q", "-m", "jq: a computed owner")
+	e, _ := f.withPreparer(t)
+	renaming := forgetest.New("", "")
+	renaming.Renamed = map[string]string{"returntocorp/semgrep": "semgrep/semgrep"}
+	e.Forge = renaming
+	branch, err := e.Start(t.Context(), StartRequest{Name: "jq-update"})
+	require.NoError(t, err)
+	update, err := e.Update(t.Context(), UpdateRequest{Branch: branch, Action: model.EditUpdate, Port: "jq", Version: "1.8.1", HandEdit: true, FollowMoves: true,
+		Release: &model.Release{Forge: forge.GitHub, Repository: "returntocorp/semgrep", Version: "1.8.1"}})
+	require.ErrorContains(t, err, "uses Tcl substitution")
+	require.Equal(t, filepath.Join(branch.Worktree, "textproc/jq/Portfile"), update.Portfile)
+	require.FileExists(t, update.Portfile)
+	require.ErrorContains(t, refusedUpdate(err, UpdateRequest{Branch: branch, Action: model.EditUpdate, Port: "jq", HandEdit: true}, update), "The Portfile to edit: "+update.Portfile, "and says so")
+}
+
+// An update --hand-edit whose ask was refused before, and is asked again
+// unchanged, keeps the branch's Portfile checked out to edit: the
+// refusal stands, and the person makes the edit (#407's follow-up).
+func TestAHandEditOfARefusedAskNamesThePortfile(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	e, p := f.withPreparer(t)
+	branch, err := e.Start(t.Context(), StartRequest{Name: "jq-update"})
+	require.NoError(t, err)
+	p.refused = &editprep.SourceRefused{Err: editprep.ErrUnsupported.Because("--source releases: release jq-1.8.1 carries no source archive")}
+	request, err := AskUpdate(Asking{Origin: "update", Asked: model.ChangeRequest{Source: model.SourceAsk{Source: model.Set("releases")}}}, "jq")
+	require.NoError(t, err)
+	request.Branch = branch
+	_, err = e.Update(t.Context(), request)
+	require.Error(t, err)
+
+	p.refused = nil
+	request.Branch, err = e.Branch(t.Context(), branch.ID)
+	require.NoError(t, err)
+	request.HandEdit = true
+	update, err := e.Update(t.Context(), request)
+	require.ErrorContains(t, err, "that ask is refused until it changes")
+	require.Equal(t, filepath.Join(branch.Worktree, "textproc/jq/Portfile"), update.Portfile)
+	require.FileExists(t, update.Portfile)
+	require.ErrorContains(t, refusedUpdate(err, request, update), "The Portfile to edit: "+update.Portfile, "and says so")
 }

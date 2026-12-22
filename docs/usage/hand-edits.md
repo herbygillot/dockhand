@@ -269,7 +269,9 @@ Wrote the version change to branch omnidiff-0.4.0 for you to finish. cargo.crate
 Read everything it says it left undone. If no attempt could be written in a
 branch it kept, the port's directory is still checked out there, and the
 refusal names the Portfile to edit: `The Portfile to edit:
-~/Source/macports-branches/jq-x1sx/textproc/jq/Portfile`. If no branch was
+~/Source/macports-branches/jq-x1sx/textproc/jq/Portfile`. The same holds where
+`--follow-moves` can't rewrite the setup line, or the same ask was refused
+before and is refused again. If no branch was
 kept, it says "No branch was started, and no partial update was written." The result is your manual edit to finish, without
 Dockhand's usual fidelity proof. The original refusal is recorded and shown in
 status, the tidy plan, and the pull request description; unattended publication

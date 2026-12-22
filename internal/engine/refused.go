@@ -26,7 +26,10 @@ func refusedUpdate(err error, request UpdateRequest, update Update) error {
 	if update.Started || update.RenamedFrom != "" {
 		branch = update.Branch.Name
 	}
-	if errors.Is(err, ErrUnsupported) || errors.Is(err, ErrFidelity) {
+	// A refusal that checked out the Portfile to edit by hand says so,
+	// whatever refused it: a --follow-moves dockhand can't write, or an
+	// ask refused before (#407's follow-up).
+	if errors.Is(err, ErrUnsupported) || errors.Is(err, ErrFidelity) || update.Portfile != "" || update.PortfileUnavailable != "" {
 		return byHand(err, request, branch, started, update.Portfile, update.PortfileUnavailable)
 	}
 	if uncertain := new(UncertainRelease); errors.As(err, &uncertain) {

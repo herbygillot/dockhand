@@ -495,6 +495,11 @@ func obsoleteStub(update Update) *ObsoleteStub {
 	return nil
 }
 
+// errAskRefused is a refusal kept for the port's ask, which stops the
+// same ask again: an update --hand-edit refused so still checks out the
+// Portfile to edit by hand (#407).
+var errAskRefused = errors.New("the ask was refused before")
+
 // resolveFor resolves an update's request where it asks one: kept under
 // the branch's lock before the edit, where the branch is there and the
 // update isn't a plan; resolved and not kept otherwise, a plan saving
@@ -518,7 +523,7 @@ func (e *Engine) resolveFor(ctx context.Context, request *UpdateRequest, branch 
 			return nil, err
 		}
 		if refused := refusedFor(resolved.Request, request.Port); refused != "" {
-			return nil, refusal.New(refusal.Attention, "%s; nothing was written: that ask is refused until it changes", refused)
+			return nil, refusal.Wrap(refusal.Attention, errAskRefused, "%s; nothing was written: that ask is refused until it changes", refused)
 		}
 	}
 	if branch.ID != "" && !request.Plan && request.Start == nil {
@@ -528,7 +533,7 @@ func (e *Engine) resolveFor(ctx context.Context, request *UpdateRequest, branch 
 		// Asked again of the request resolved under the lock: a refusal
 		// another process stored since the look above stops it too.
 		if refused := refusedFor(resolved.Request, request.Port); refused != "" {
-			return nil, refusal.New(refusal.Attention, "%s; nothing was written: that ask is refused until it changes", refused)
+			return nil, refusal.Wrap(refusal.Attention, errAskRefused, "%s; nothing was written: that ask is refused until it changes", refused)
 		}
 	} else {
 		if branch.ID != "" {
@@ -645,7 +650,10 @@ func (e *Engine) update(ctx context.Context, request UpdateRequest) (Update, err
 	// byHand keeps, for an edit dockhand can't make, the branch the
 	// person will make it in.
 	byHand := func(err error) (Update, error) {
-		if request.HandBranch() && errors.Is(err, ErrUnsupported) {
+		// An edit dockhand doesn't make is any refusal of that kind, a
+		// --follow-moves it can't write among them (handRefused).
+		unsupported := errors.Is(err, ErrUnsupported) || refusal.KindOf(err) == refusal.Unsupported
+		if request.HandBranch() && unsupported {
 			if startErr := start(); startErr != nil {
 				return Update{}, errors.Join(err, startErr)
 			}
@@ -653,7 +661,7 @@ func (e *Engine) update(ctx context.Context, request UpdateRequest) (Update, err
 			update.Portfile, update.PortfileUnavailable = e.handPortfile(ctx, request, branch)
 			return update, err
 		}
-		if request.HandEdit && request.Start == nil && branch.ID != "" && (errors.Is(err, ErrUnsupported) || errors.Is(err, ErrFidelity)) {
+		if request.HandEdit && request.Start == nil && branch.ID != "" && (unsupported || errors.Is(err, ErrFidelity) || errors.Is(err, errAskRefused)) {
 			update := Update{Branch: branch, Base: base, Port: request.Port}
 			update.Portfile, update.PortfileUnavailable = e.handPortfile(ctx, request, branch)
 			return update, err
@@ -662,7 +670,7 @@ func (e *Engine) update(ctx context.Context, request UpdateRequest) (Update, err
 	}
 	resolved, err := e.resolveFor(ctx, &request, &branch)
 	if err != nil {
-		return Update{}, err
+		return byHand(err)
 	}
 	preparer, err := e.preparer()
 	if err != nil {
@@ -799,7 +807,7 @@ func (e *Engine) update(ctx context.Context, request UpdateRequest) (Update, err
 	update.Base = base
 	followOnly, err := e.followMoves(ctx, request, worktree, captured, &update, &result)
 	if err != nil {
-		return Update{}, err
+		return byHand(err)
 	}
 	modelined := false
 	keepModeline := e.KeepModeline
