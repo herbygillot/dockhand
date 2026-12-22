@@ -29,7 +29,7 @@ act() {
 	# --fresh, so a reused build doesn't skip the guest the fault is for.
 	dh_bg check -b "$(own_branch)" --fresh
 	if wait_for_line "$DH_BG_LOG" "waiting for the Mac's VMs" 180; then
-		DR2_CHECK=$(grep -oE '^check-[0-9]+ runs here' "$DH_BG_LOG" | head -1 | cut -d' ' -f1)
+		DR2_CHECK=$(grep -oE '^check-[0-9]+ (runs|is running) here' "$DH_BG_LOG" | head -1 | cut -d' ' -f1)
 	fi
 	if [ -n "${DR2_CHECK:-}" ]; then
 		local asked=$SECONDS

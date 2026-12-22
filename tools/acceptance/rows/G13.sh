@@ -35,19 +35,24 @@ act() {
 	fi
 	G13_STARTED=$(date +%s)
 	dh_bg ship "$@" --yes --to check --on tart -v
-	local starter="" seen
+	# The check starting its VM is the first of the batch whose execution
+	# names its clone (the launch the provider notes before it clones), in
+	# the stage's database: ship forwards a check's waits as they come,
+	# not its progress, so no "starting" line shows while it runs (Codex's
+	# read of the row).
+	local numbers="" picked
 	while kill -0 "$DH_BG_PID" 2>/dev/null; do
-		seen=$(said -o '^ *check-[0-9]+: [^:]+: starting [^ ]+ from ' "$DH_BG_LOG" | head -1)
-		if [ -n "$seen" ]; then
-			starter=$(printf '%s' "$seen" | grep -oE 'check-[0-9]+')
-			break
+		[ -n "$numbers" ] || numbers=$(said -p 'are checked as a batch' "$DH_BG_LOG" | head -1 | grep -oE 'check-[0-9]+' | sed 's/check-//' | tr '\n' ',' | sed 's/,$//')
+		if [ -n "$numbers" ]; then
+			picked=$(g13_pick "$numbers")
+			if [ -n "$picked" ]; then
+				G13_STARTER=${picked% *}
+				G13_CANCELED=${picked#* }
+				break
+			fi
 		fi
-		sleep 1
+		sleep 2
 	done
-	if [ -n "$starter" ]; then
-		G13_STARTER=$starter
-		G13_CANCELED=$(g13_other "$DH_BG_LOG" "$starter")
-	fi
 	if [ -n "${G13_CANCELED:-}" ]; then
 		local asked=$SECONDS state=""
 		dh cancel "$G13_CANCELED" </dev/null || :
@@ -70,22 +75,16 @@ act() {
 	cat "$ROW_DIR/ship.log" >>"$ROW_DIR/out.log"
 }
 
-# g13_other is a check of the batch, as its line names them ("check-1,
-# check-2, and check-3 are checked as a batch"), other than the one
-# starting its VM, and one not said to wait for a slot where there is
-# one: that is the one waiting for the start to end. Any other is still a
-# check cancelled while another starts.
-g13_other() {
-	local batch others check
-	batch=$(said -p 'are checked as a batch' "$1" | head -1 | grep -oE 'check-[0-9]+')
-	others=$(printf '%s\n' "$batch" | grep -vxF "$2")
-	for check in $others; do
-		said "^ *$check waits for a slot|^[^ :]+: $check waits for a slot" "$1" || {
-			printf '%s' "$check"
-			return
-		}
-	done
-	printf '%s' "$others" | head -1
+# g13_pick is, once one of the batch's checks (numbers, comma-separated)
+# is starting its VM, "check-<starter> check-<other>": the first whose
+# execution names its clone and hasn't finished, and another of the batch
+# still unfinished, preferring one whose execution names no clone yet,
+# the one waiting for that start. Empty until one is starting.
+g13_pick() {
+	stage_db "SELECT 'check-' || r.number || '|' || (e.launch <> '') FROM runs r JOIN executions e ON e.repository_id = r.repository_id AND e.run_id = r.id WHERE r.number IN ($1) AND e.finished_at IS NULL ORDER BY (e.launch = ''), e.created_at" 2>>"$ROW_DIR/out.log" | awk -F'|' '
+		$2 == 1 && starter == "" { starter = $1; next }
+		$1 != starter && other == "" { other = $1 }
+		END { if (starter != "" && other != "") print starter " " other }'
 }
 
 # g13_waiters names each check a ship.log says is waiting, by the prefix

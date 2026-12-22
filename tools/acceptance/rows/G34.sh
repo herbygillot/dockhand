@@ -56,7 +56,8 @@ g34_reserve() {
 	if [ -z "${G34_RESERVE_WHY:-}" ]; then
 		dh_bg check -b "$waiter" --fresh
 		if wait_for_line "$DH_BG_LOG" "waits for a slot" 300; then
-			G34_WAITER=$(grep -oE '^check-[0-9]+ runs here' "$DH_BG_LOG" | head -1 | cut -d' ' -f1)
+			G34_WAITER=$(grep -oE '^check-[0-9]+ (runs|is running) here' "$DH_BG_LOG" | head -1 | cut -d' ' -f1)
+			[ -n "$G34_WAITER" ] || G34_RESERVE_WHY="the waiting check didn't name itself (check-N is running here): $(head -3 "$DH_BG_LOG" | tr '\n' ' ')"
 		else
 			G34_RESERVE_WHY="the third check didn't say it waits for a slot within 300s: $(tail -2 "$DH_BG_LOG" | tr '\n' ' ')"
 		fi
@@ -79,7 +80,7 @@ g34_reserve() {
 	# The holders are cancelled too: what they build is none of the row's.
 	for log in $logs; do
 		local holder
-		holder=$(grep -oE '^check-[0-9]+ runs here' "$log" | head -1 | cut -d' ' -f1)
+		holder=$(grep -oE '^check-[0-9]+ (runs|is running) here' "$log" | head -1 | cut -d' ' -f1)
 		[ -z "$holder" ] || dh cancel "$holder" </dev/null || :
 	done
 	for pid in $holders; do
