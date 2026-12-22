@@ -1,6 +1,8 @@
 package portedit
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -37,20 +39,132 @@ master_sites @SITE@/${version}
 		})
 	}
 }
-func TestMutablePlatformOperandRefusedBeforeDownloads(t *testing.T) {
+
+// An operand read with the same values in every context is a boundary at
+// each: bazel's legacysupport.newest_darwin_requires_legacy is read at the
+// PortGroup's 18 by the option procedure setting legacysupport.use_static
+// runs, then at the Portfile's 13, on every release, and update refused it
+// as changing value (#400). Two subports, or the baseline and the
+// candidate, may read it with different values: neither is the
+// platform's doing. Each case selects its archive by the operand, so both
+// archives are fetched.
+func TestAnOperandEveryContextReadsAlikeIsABoundaryAtEachValue(t *testing.T) {
 	t.Parallel()
-	s, r, requests := archiveFixture(t, `set minimum 16
-set minimum 17
+	pick := "if {${os.major} <= $newest} {distfiles old.tar.gz} else {distfiles new.tar.gz}\n" +
+		"checksums old.tar.gz sha256 aaaa size 2 new.tar.gz sha256 bbbb size 3\n"
+	for _, tc := range []struct{ name, body, group string }{
+		{"a PortGroup's option procedure reads it at its default first", `PortGroup legacy 1.0
+legacy.static yes
+legacy.newest 13
 version 1.2.3
 revision 0
-if {${os.major} >= $minimum} {distfiles source.tar.gz} else {distfiles old.tar.gz}
-checksums sha256 aaaa size 2
 master_sites @SITE@/${version}
-`)
-	_, err := s.Prepare(t.Context(), r)
-	require.ErrorIs(t, err, errProbeInconclusive)
-	require.Contains(t, err.Error(), "changes value")
-	require.Empty(t, *requests)
+if {${os.major} <= [option legacy.newest]} {distfiles old.tar.gz} else {distfiles new.tar.gz}
+checksums old.tar.gz sha256 aaaa size 2 new.tar.gz sha256 bbbb size 3
+`, legacyGroup},
+		{"two subports read it with different values", `subport fixture-old {}
+if {${subport} eq "fixture-old"} {set newest 13} else {set newest 18}
+version 1.2.3
+revision 0
+master_sites @SITE@/${version}
+` + pick, ""},
+		{"the candidate reads a value the baseline doesn't", `version 1.2.3
+revision 0
+if {[vercmp ${version} 1.2.4] >= 0} {set newest 13} else {set newest 18}
+master_sites @SITE@/${version}
+if {${os.major} <= $newest} {configure.cflags-append -DOLD}
+if {${os.major} <= 15} {distfiles old.tar.gz} else {distfiles new.tar.gz}
+checksums old.tar.gz sha256 aaaa size 2 new.tar.gz sha256 bbbb size 3
+`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, r, requests := archiveFixture(t, tc.body)
+			if tc.group != "" {
+				writeGroup(t, r, "legacy-1.0.tcl", tc.group)
+			}
+			result, err := s.Prepare(t.Context(), r)
+			require.NoError(t, err)
+			require.Contains(t, string(result.Files[0].After), "version 1.2.4")
+			require.Subset(t, *requests, []string{"/1.2.4/old.tar.gz", "/1.2.4/new.tar.gz"})
+		})
+	}
+}
+
+// An operand read with different values on different macOS versions is
+// refused, naming the two contexts, before anything is downloaded: the
+// value moves with the platform in a way the boundaries the scan knows
+// don't model, so a release the observation didn't sample could select
+// another archive (Codex's pass on #400).
+func TestAnOperandContextsReadDifferentlyIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, body string }{
+		{"by macos_version_major", `if {${macos_version_major} >= 15} {set newest 25} else {set newest 20}
+version 1.2.3
+revision 0
+master_sites @SITE@/${version}
+if {${os.major} > 21 && ${os.major} <= $newest} {distfiles old.tar.gz} else {distfiles new.tar.gz}
+checksums old.tar.gz sha256 aaaa size 2 new.tar.gz sha256 bbbb size 3
+`},
+		{"with every release", `set newest [expr {${os.major} - 1}]
+version 1.2.3
+revision 0
+master_sites @SITE@/${version}
+if {${os.major} <= $newest} {distfiles old.tar.gz} else {distfiles new.tar.gz}
+checksums old.tar.gz sha256 aaaa size 2 new.tar.gz sha256 bbbb size 3
+`},
+		{"read early inside a platform branch", `options newest
+default newest 18
+if {${os.major} < 20} {
+    if {${os.major} <= [option newest]} {configure.cflags-append -DOLD}
+}
+newest 13
+version 1.2.3
+revision 0
+master_sites @SITE@/${version}
+if {${os.major} <= [option newest]} {distfiles old.tar.gz} else {distfiles new.tar.gz}
+checksums old.tar.gz sha256 aaaa size 2 new.tar.gz sha256 bbbb size 3
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, r, requests := archiveFixture(t, tc.body)
+			_, err := s.Prepare(t.Context(), r)
+			require.ErrorIs(t, err, errProbeInconclusive)
+			require.ErrorContains(t, err, "platform operand newest is read with different values on different macOS versions: ")
+			require.Empty(t, *requests)
+		})
+	}
+}
+
+// legacyGroup is a PortGroup shaped as legacysupport 1.1 is: setting either
+// of its options runs a procedure that reads legacy.newest, at its default
+// where the Portfile hasn't set it yet.
+const legacyGroup = `namespace eval legacy {}
+options legacy.newest legacy.static
+default legacy.newest 18
+default legacy.static no
+proc legacy::apply {} {
+    global os.major
+    if {${os.major} <= [option legacy.newest]} {
+        configure.cflags-append -DLEGACY
+    }
+}
+proc legacy::changed {option action args} {
+    if {$action eq "set"} {
+        legacy::apply
+    }
+}
+option_proc legacy.newest legacy::changed
+option_proc legacy.static legacy::changed
+`
+
+// writeGroup writes a PortGroup file into the request's workspace.
+func writeGroup(t *testing.T, r Request, name, contents string) {
+	t.Helper()
+	group := filepath.Join(r.Workspace.Root(), "_resources/port1.0/group", name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(group), 0o700))
+	require.NoError(t, os.WriteFile(group, []byte(contents), 0o600))
 }
 
 func TestExternalThresholdCannotEscapeThroughNativeOnlyProfiles(t *testing.T) {

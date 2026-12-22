@@ -3,11 +3,13 @@ package observe
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/herbygillot/dockhand/internal/macos"
 	"github.com/herbygillot/dockhand/internal/macports"
 	"github.com/herbygillot/dockhand/internal/model"
 )
@@ -50,7 +52,7 @@ func (s *Session) Profiles(ctx context.Context, candidate []byte) ([]model.Platf
 	if err != nil || len(needs.operands) == 0 {
 		return profiles, err
 	}
-	values := map[string]int{}
+	sets := map[operandKey]operandSet{}
 	visited := map[model.Platform]bool{}
 	for {
 		for _, profile := range profiles {
@@ -58,7 +60,7 @@ func (s *Session) Profiles(ctx context.Context, candidate []byte) ([]model.Platf
 				continue
 			}
 			visited[profile] = true
-			for _, contents := range [][]byte{s.Baseline, candidate} {
+			for which, contents := range [][]byte{s.Baseline, candidate} {
 				observed, err := s.One(ctx, contents, macports.ObservationRequest{Platform: profile, Declarations: true}, false)
 				// A modelled context whose evaluation ended on a call the
 				// model has no answer for has no operand to read: it's left
@@ -85,6 +87,7 @@ func (s *Session) Profiles(ctx context.Context, candidate []byte) ([]model.Platf
 						}
 						return nil, ErrInconclusive.Because("platform boundary depends on host state%s", HostInputs(port))
 					}
+					read := map[string]map[int]bool{}
 					for _, fact := range port.Operands {
 						if !slices.Contains(needs.operands, fact.Name) {
 							continue
@@ -103,12 +106,31 @@ func (s *Session) Profiles(ctx context.Context, candidate []byte) ([]model.Platf
 						if err != nil {
 							return nil, ErrInconclusive.Because("platform operand %s is not an integer", fact.Name)
 						}
-						if previous, ok := values[fact.Name]; ok && previous != value {
-							return nil, ErrInconclusive.Because("platform operand %s changes value (%d, %d)", fact.Name, previous, value)
+						if read[fact.Name] == nil {
+							read[fact.Name] = map[int]bool{}
 						}
-						values[fact.Name] = value
+						read[fact.Name][value] = true
 						if err := addBoundary(needs.majors, value); err != nil {
 							return nil, err
+						}
+					}
+					// The values an operand is read with in one context's
+					// evaluation are a set, which every context must give
+					// alike: bazel's legacysupport option is read at the
+					// PortGroup's default by the option procedure an
+					// earlier line runs, then at the Portfile's own value,
+					// {18, 13} on every release, and each is a boundary
+					// (#400). A set that differs between contexts is a
+					// value the platform moves, which the boundaries the
+					// scan knows don't model (macos_version_major, a
+					// PortGroup's code, a variant), and is refused. Each
+					// port and each contents has its own.
+					for operand, values := range read {
+						key := operandKey{contents: which, port: name, operand: operand}
+						if first, seen := sets[key]; seen && !maps.Equal(first.values, values) {
+							return nil, ErrInconclusive.Because("platform operand %s is read with different values on different macOS versions: %s on %s, %s on %s", strings.TrimPrefix(operand, "option:"), valueWords(first.values), profileWords(first.profile), valueWords(values), profileWords(profile))
+						} else if !seen {
+							sets[key] = operandSet{profile: profile, values: values}
 						}
 					}
 				}
@@ -120,7 +142,7 @@ func (s *Session) Profiles(ctx context.Context, candidate []byte) ([]model.Platf
 		}
 		if len(expanded) == len(profiles) {
 			for _, name := range needs.operands {
-				if _, ok := values[name]; !ok {
+				if !slices.ContainsFunc(slices.Collect(maps.Keys(sets)), func(key operandKey) bool { return key.operand == name }) {
 					return nil, ErrInconclusive.Because("platform operand %s was not observed; branch coverage is incomplete", name)
 				}
 			}
@@ -131,6 +153,43 @@ func (s *Session) Profiles(ctx context.Context, candidate []byte) ([]model.Platf
 		}
 		profiles = expanded
 	}
+}
+
+// operandKey is an operand as one port of one contents reads it, the
+// baseline's (0) or the candidate's (1).
+type operandKey struct {
+	contents      int
+	port, operand string
+}
+
+// operandSet is the values an operand was read with in the first context
+// that read it.
+type operandSet struct {
+	profile model.Platform
+	values  map[int]bool
+}
+
+// valueWords are an operand's values, in order: "13 and 18".
+func valueWords(values map[int]bool) string {
+	var words []string
+	for _, value := range slices.Sorted(maps.Keys(values)) {
+		words = append(words, strconv.Itoa(value))
+	}
+	if len(words) == 1 {
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
+// profileWords name a context as its macOS and architecture: "macOS 14
+// (Darwin 23, x86_64)".
+func profileWords(p model.Platform) string {
+	if darwin, err := strconv.Atoi(p.Version); err == nil && p.OS == "darwin" {
+		if product, err := macos.ProductForDarwin(darwin); err == nil {
+			return fmt.Sprintf("macOS %s (Darwin %d, %s)", product, darwin, p.Architecture)
+		}
+	}
+	return fmt.Sprintf("%s %s (%s)", p.OS, p.Version, p.Architecture)
 }
 
 // sourceBoundOperand reports whether a value was read from a file of the
