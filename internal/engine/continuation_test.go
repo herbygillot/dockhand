@@ -239,6 +239,36 @@ func TestAnEditAtAnotherReleaseDoesntFinishATarget(t *testing.T) {
 	require.Contains(t, prepared.Reasons, "jq has no update yet")
 }
 
+// A release kept for a target that owes a newer version is the one gone
+// on with, over a release found at the version the branch is at: ship
+// given outdated's release, which the editor would call current (#402),
+// edits to the kept release, and the target isn't recorded current
+// (architecture's read of 2149c25d).
+func TestAKeptReleaseWinsOverAFoundReleaseTheBranchIsAt(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	e, p := f.withPreparer(t)
+	branch, err := e.Start(t.Context(), StartRequest{Name: "jq-work"})
+	require.NoError(t, err)
+	_, err = e.Update(t.Context(), UpdateRequest{Branch: branch, Action: model.EditUpdate, Port: "jq"})
+	require.NoError(t, err)
+	require.NoError(t, e.keepTarget(t.Context(), reread(t, e, branch.ID), "update", "jq", func(target *model.RequestTarget) {
+		target.Release = &model.Release{Version: "1.8.2"}
+	}))
+	p.version = "1.8.2"
+
+	request, err := AskUpdate(Asking{Origin: "ship"}, "jq")
+	require.NoError(t, err)
+	request.Branch = reread(t, e, branch.ID)
+	request.Release, request.Version = &model.Release{Version: "1.8.1"}, "1.8.1"
+	update, err := e.Update(t.Context(), request)
+	require.NoError(t, err)
+	require.False(t, update.Current)
+	asked := p.requests[len(p.requests)-1]
+	require.Equal(t, "1.8.2", asked.Release.Version, "the kept release, not the one found")
+	require.Empty(t, requestOf(t, e, branch.ID).Targets[0].Current, "not recorded current")
+}
+
 // A continuation applies what the branch's request keeps: a ship again
 // with no flags edits with the edit flags kept and at the version named
 // (#333), where it resolved this run's flags alone and took only the
