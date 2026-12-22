@@ -141,7 +141,14 @@ func byHand(err error, request UpdateRequest, branch string, started bool, handP
 	case unavailable != "":
 		words += fmt.Sprintf("\nIts Portfile couldn't be checked out (%s); dockhand edit %s checks it out.", unavailable, port)
 	}
-	return refusal.Wrap(refusal.Unsupported, err, "%s", words).With(kept).Then(steps...)
+	// A refusal that asks for review keeps asking for it: a repeated
+	// refused ask exits as it did before it named the Portfile (Codex's
+	// read of #407's follow-up).
+	kind := refusal.Unsupported
+	if refusal.KindOf(err) == refusal.Attention {
+		kind = refusal.Attention
+	}
+	return refusal.Wrap(kind, err, "%s", words).With(kept).Then(steps...)
 }
 
 // indented is a block's lines after its first, indented as its first is

@@ -275,5 +275,7 @@ func TestAHandEditOfARefusedAskNamesThePortfile(t *testing.T) {
 	require.ErrorContains(t, err, "that ask is refused until it changes")
 	require.Equal(t, filepath.Join(branch.Worktree, "textproc/jq/Portfile"), update.Portfile)
 	require.FileExists(t, update.Portfile)
-	require.ErrorContains(t, refusedUpdate(err, request, update), "The Portfile to edit: "+update.Portfile, "and says so")
+	said := refusedUpdate(err, request, update)
+	require.ErrorContains(t, said, "The Portfile to edit: "+update.Portfile, "and says so")
+	require.Equal(t, refusal.Attention, refusal.KindOf(said), "still asking for review, as the refusal did before it named the Portfile")
 }
