@@ -5,8 +5,11 @@
 # acceptance build's ship.committed failpoint, once it has committed a
 # prepared branch and before it queues its check; the next serve says
 # "serve: <branch> was prepared and never checked; check-N queued" and
-# queues it. The row then stops that serve and cancels the check. Without
-# a maintainer whose ports are few and some outdated, the row isn't run.
+# queues it. The row then stops that serve and cancels every check it
+# queued: the killed look can have prepared more than one branch, and
+# v0.9.2-rc1's committed LibreCAD's and asdf's, whose second check was
+# left running for H7. Without an outdated port among the maintainer's
+# for the look to prepare, the row isn't run.
 # Its look's outdated.json and outdated.stamp are put back as they were in
 # teardown: B7's night over the same maintainer read G21's look as its
 # last one, found the same list, and its notice stayed quiet, as it should
@@ -61,8 +64,12 @@ act() {
 	kill "$DH_BG_PID" 2>/dev/null
 	dh_bg_wait || :
 	export DOCKHAND_CONFIG="$config"
-	G21_RUN=$(grep -oE 'was prepared and never checked; check-[0-9]+ queued' "$ROW_DIR/out.log" | grep -oE 'check-[0-9]+' | head -1)
-	[ -z "$G21_RUN" ] || dh cancel "$G21_RUN" || :
+	local queued run
+	queued=$(grep -oE 'was prepared and never checked; check-[0-9]+ queued' "$ROW_DIR/out.log" | grep -oE 'check-[0-9]+' | sort -u)
+	G21_RUN=$(printf '%s\n' "$queued" | head -1)
+	for run in $queued; do
+		dh cancel "$run" || :
+	done
 }
 
 # The next serve's line grades it: the killed serve can die at

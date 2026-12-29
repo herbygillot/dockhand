@@ -4,8 +4,9 @@
 # of it from a second shell ends the waiting command within a few polls,
 # canceled, with the slots still held (#398, ed0cec8f). It needs a
 # vanilla image to clone, ACCEPT_VANILLA, else a Cirrus Labs vanilla
-# image dockhand's Tart home has already (fault_tart), macOS 27's first;
-# without one, it isn't run.
+# image dockhand's Tart home has already (fault_tart), macOS 27's first,
+# else dockhand's own base image there: the M1 had pruned
+# its Cirrus image by v0.9.2-rc1's stage. Without one, it isn't run.
 . "${ROW_LIB:?}/fault.sh"
 port() { printf '%s' "${ACCEPT_GO_PORT:?}"; }
 setup() {
@@ -16,6 +17,7 @@ setup() {
 			export ACCEPT_VANILLA=ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest
 		else
 			ACCEPT_VANILLA=$(printf '%s\n' "$images" | grep -E '^ghcr\.io/cirruslabs/macos-[a-z-]+-vanilla:' | head -1)
+			[ -n "$ACCEPT_VANILLA" ] || ACCEPT_VANILLA=$(fault_tart list --source local --quiet 2>/dev/null | grep -E '^dockhand-base-' | head -1)
 			export ACCEPT_VANILLA
 		fi
 	fi
@@ -49,7 +51,7 @@ act() {
 }
 assert() {
 	if [ -z "${ACCEPT_VANILLA:-}" ]; then
-		row_result "not run" "ACCEPT_VANILLA names no vanilla image to take the slots with, and dockhand's Tart home has no Cirrus Labs vanilla one"
+		row_result "not run" "ACCEPT_VANILLA names no vanilla image to take the slots with, and dockhand's Tart home has no Cirrus Labs vanilla one nor a base image of its own"
 		return
 	fi
 	if [ "${DR2_RUNNING:-0}" != 2 ]; then
