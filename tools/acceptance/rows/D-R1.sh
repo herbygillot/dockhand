@@ -15,8 +15,16 @@
 setup() {
 	host_only "dhtest's own configuration and cleanup" || return 0
 	cp "${DOCKHAND_CONFIG:?}" "$ROW_DIR/config.before"
-	DR1_STAMP=$(find "$HOME/.dockhand/serve" -name cleanup.stamp 2>/dev/null | head -1)
-	if [ -n "$DR1_STAMP" ]; then
+	# The checkout's own repository's stamp, kept by its id beside the
+	# database: the first stamp find returned was another repository's
+	# once there were 28 (v0.9.3-rc1's full stage), and setting that one
+	# back started nothing.
+	local common repository
+	common=$(git -C "${MACPORTS_TREE:?}" rev-parse --path-format=absolute --git-common-dir) || return 1
+	repository=$(stage_db "SELECT id FROM repositories WHERE common_dir = '$common'")
+	DR1_STAMP=
+	if [ -n "$repository" ] && [ -f "$HOME/.dockhand/serve/$repository/cleanup.stamp" ]; then
+		DR1_STAMP=$HOME/.dockhand/serve/$repository/cleanup.stamp
 		cp -p "$DR1_STAMP" "$ROW_DIR/cleanup.stamp.before"
 	fi
 }
@@ -24,7 +32,7 @@ setup() {
 act() {
 	host_only "dhtest's own configuration and cleanup" || return 0
 	if [ -z "${DR1_STAMP:-}" ]; then
-		row_result "not run" "no cleanup stamp under ~/.dockhand/serve to set back, so free space wouldn't be what starts cleanup"
+		row_result "not run" "no cleanup stamp under ~/.dockhand/serve for $MACPORTS_TREE's repository to set back, so free space wouldn't be what starts cleanup"
 		return 0
 	fi
 	allow_change "*"
