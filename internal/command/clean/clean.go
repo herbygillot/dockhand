@@ -98,8 +98,8 @@ removes only expired failure clones.
 index cache (dockhand/indexes in your cache directory, or
 DOCKHAND_INDEX_CACHE) of indexes unused for cleanup.after, and of the
 least recently used past 500 MB for each platform and portindex indexed.
-The index later builds start from and the seven others most recently
-used are kept whatever the size, and so is any used within the hour. It
+The eight most recently used are kept whatever the size, and so are the
+index later builds start from and any used within the hour. It
 says what it removed and the space freed, and names a cache another
 dockhand is using, which it leaves; --plan says what it would remove.
 Each index build, and the daily cleanup, does the same.`,
@@ -112,7 +112,7 @@ Each index build, and the daily cleanup, does the same.`,
 				// The cache is the user's, not the checkout's: no database
 				// is opened, and no checkout needed.
 				if len(args) > 0 || where.Explicit() || slices.ContainsFunc([]string{"merged", "closed", "delete", "kept"}, cmd.Flags().Changed) {
-					return errors.New("clean --caches clears the port index cache and takes no branches or other clean modes")
+					return errors.New("clean --caches applies the port index cache's limits and takes no branches or other clean modes")
 				}
 				cache, err := s.ComposeOptions().IndexCache()
 				if err != nil {

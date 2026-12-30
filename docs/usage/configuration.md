@@ -294,9 +294,9 @@ The port index cache (`dockhand/indexes` in the user cache directory,
 `~/Library/Caches` on macOS, or `DOCKHAND_INDEX_CACHE`) keeps one index per
 source tree for each platform and `portindex` indexed. Each one's indexes are
 held to 500 MB, measured by their files' length: past that, the least recently
-used go. The index later builds start from, the newest of an upstream tree,
-and the seven others most recently used are kept whatever the size, and so is
-any used within the last hour. An index unused for `cleanup.after` goes
+used go. The eight most recently used are kept whatever the size, and so are
+the index later builds start from, the newest of an upstream tree, and any
+used within the last hour. An index unused for `cleanup.after` goes
 whatever the size, except the one later builds start from. Each index build
 applies the size limit once it is done, and the daily cleanup applies both.
 `dockhand clean --caches` applies both now, without a checkout, says what it
