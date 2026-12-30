@@ -24,8 +24,10 @@ type CleanupReport struct {
 	Branches []CleanBranch
 	// Leftovers are what checks left in providers, and what it removed.
 	Leftovers []Leftover
-	// Indexes are the port index generations it removed.
-	Indexes []string
+	// Indexes are the port index generations it removed, and IndexSpace
+	// the space they took.
+	Indexes    []string
+	IndexSpace int64
 	// Caches are what it removed from providers' caches, such as the
 	// vanilla images Tart pulled.
 	Caches []string
@@ -101,23 +103,20 @@ func (e *Engine) cleanup(ctx context.Context, session *coord.Session, after time
 	if report.Leftovers, err = e.RemoveLeftovers(ctx, session, leftovers); err != nil {
 		return report, err
 	}
-	cache, err := e.indexCache()
-	if err != nil {
-		return report, err
-	}
-	removed, err := portindex.Collect(ctx, cache, e.now().Add(-after), false)
-	for _, item := range removed {
+	collected, err := e.CollectIndexes(ctx, after, false)
+	for _, item := range collected.Removed {
 		if item.Completed {
 			report.Indexes = append(report.Indexes, item.Path)
 		}
 	}
+	report.IndexSpace = collected.Freed(false)
 	if err != nil {
 		return report, fmt.Errorf("cleaning the port index cache: %w", err)
 	}
 	if len(report.Indexes) > 0 {
 		err = e.Store.Update(ctx, e.Repository, func(tx store.Tx) error {
 			_, err := tx.AppendEvent(model.Event{At: e.now(), Kind: model.EventCleanup, Level: model.LevelInfo,
-				Message: fmt.Sprintf("removed %s unused for %s", prose.Plural(len(report.Indexes), "port index generation"), after)})
+				Message: IndexCleanupWords(len(report.Indexes), report.IndexSpace)})
 			return err
 		})
 		if err != nil {
@@ -324,6 +323,31 @@ func (e *Engine) CleanupIfDue(ctx context.Context, session *coord.Session, every
 	starting(why)
 	report, err = e.cleanup(ctx, session, after, !why.LowSpace)
 	return report, true, err
+}
+
+// CollectIndexes removes, or with plan says it would remove, the port index
+// generations unused for after, and those past each indexing
+// environment's size limit, which no build seeds from and none used within
+// the hour, as the daily cleanup does.
+func (e *Engine) CollectIndexes(ctx context.Context, after time.Duration, plan bool) (portindex.Collection, error) {
+	cache, err := e.indexCache()
+	if err != nil {
+		return portindex.Collection{}, err
+	}
+	return CollectIndexCache(ctx, cache, after, e.now(), plan)
+}
+
+// CollectIndexCache is CollectIndexes on a cache directory, at now, for a
+// command that clears the cache without a checkout or a database, as clean
+// --caches does.
+func CollectIndexCache(ctx context.Context, cache string, after time.Duration, now time.Time, plan bool) (portindex.Collection, error) {
+	return portindex.Collect(ctx, cache, portindex.Bounded(after, now), plan)
+}
+
+// IndexCleanupWords say what a cleanup removed of the port index cache,
+// as "removed 3 port index generations (84 MB)".
+func IndexCleanupWords(removed int, space int64) string {
+	return fmt.Sprintf("removed %s (%s)", prose.Plural(removed, "port index generation"), prose.Bytes(space))
 }
 
 // Words are what a cleanup removed of caches, logs, and history, a line

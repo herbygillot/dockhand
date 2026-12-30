@@ -72,6 +72,9 @@ type cache struct {
 	variables string
 	directory string
 	guard     *os.File
+	// built says a generation was built while it was open, after which
+	// the environment is held to its size limit.
+	built bool
 }
 
 // waitSaidAfter is how long a wait on the cache goes unsaid; tests shorten
@@ -224,6 +227,10 @@ func (c *cache) ensure(ctx context.Context, repo *git.Repository, tree, name, ro
 		}
 	}
 	if err := buildPortIndex(ctx, c.config, c.platform, root, projection, target, seed, changed, strict, guard, meta); err != nil {
+		return "", err
+	}
+	c.built = true
+	if err := touchEntry(target); err != nil {
 		return "", err
 	}
 	if advance {

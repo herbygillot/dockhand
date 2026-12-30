@@ -1011,7 +1011,7 @@ func (c *cleaner) maybe(ctx context.Context) {
 		}
 	}
 	if len(report.Indexes) > 0 {
-		c.s.say("serve: removed %s unused for %s", prose.Plural(len(report.Indexes), "port index generation"), c.s.options.CleanupAge)
+		c.s.say("serve: %s", IndexCleanupWords(len(report.Indexes), report.IndexSpace))
 	}
 }
 

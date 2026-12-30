@@ -371,7 +371,7 @@ func Settings(ctx context.Context, options Options, dependencies Dependencies) (
 		env = gitprogram.Unattended(ctx, gitprogram.Program{Executable: git, Env: env}, tree)
 	}
 	readings, _ := options.cacheDirectory("DOCKHAND_READING_CACHE", "readings")
-	indexes, _ := options.cacheDirectory("DOCKHAND_INDEX_CACHE", "indexes")
+	indexes, _ := options.IndexCache()
 	return engine.Options{
 		Tree:  tree,
 		Git:   git,
@@ -607,6 +607,13 @@ func registeredCheckout(ctx context.Context, options engine.Options, places conf
 		named = append(named, places.Tilde(checkout))
 	}
 	return "", fmt.Errorf("this isn't a ports checkout, and dockhand knows several: %s; choose one with --tree or MACPORTS_TREE", strings.Join(named, ", "))
+}
+
+// IndexCache is where port indexes are cached, as the engine is given it:
+// DOCKHAND_INDEX_CACHE, else dockhand/indexes in the user cache directory.
+// clean --caches reads it without opening a database.
+func (o Options) IndexCache() (string, error) {
+	return o.cacheDirectory("DOCKHAND_INDEX_CACHE", "indexes")
 }
 
 // cacheDirectory is dockhand's directory, named, in the command line's

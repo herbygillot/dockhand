@@ -2,10 +2,14 @@ package portindex
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/herbygillot/dockhand/internal/filelock"
 	"github.com/herbygillot/dockhand/internal/git"
 	"github.com/herbygillot/dockhand/internal/macports"
 	"github.com/herbygillot/dockhand/internal/model"
@@ -39,7 +43,7 @@ type Stager struct {
 	WithoutBase    bool
 
 	mu     sync.Mutex
-	staged map[string]string
+	staged map[string]staged
 }
 
 // Index stages the tree's index for its platform on first sight, and opens
@@ -70,8 +74,12 @@ func (s *Stager) Index(ctx context.Context, tree macports.Tree) (*Index, error) 
 		}
 	}
 	key := strings.Join([]string{tree.Root(), string(tree.Source().Tree), platform.OS, platform.Version, platform.Architecture}, "\x00")
-	if entry, ok := s.staged[key]; ok {
-		return Open(entry)
+	if earlier, ok := s.staged[key]; ok {
+		index, err := reopen(ctx, earlier)
+		if index != nil || err != nil {
+			return index, err
+		}
+		// The cache has since let the generation go; it's staged again.
 	}
 	source := tree.Source()
 	if s.WithoutBase {
@@ -90,8 +98,47 @@ func (s *Stager) Index(ctx context.Context, tree macports.Tree) (*Index, error) 
 		return nil, err
 	}
 	if s.staged == nil {
-		s.staged = map[string]string{}
+		s.staged = map[string]staged{}
 	}
-	s.staged[key] = entry
+	meta, _ := readGeneration(entry)
+	s.staged[key] = staged{entry: entry, strict: meta.Strict}
+	return Open(entry)
+}
+
+// staged is a generation a stager staged, and whether it was strict, as a
+// candidate's is.
+type staged struct {
+	entry  string
+	strict bool
+}
+
+// reopen opens a generation this stager staged earlier, under its
+// environment's shared lock, and marks it used, so a long-lived process,
+// serve's, that comes back to a tree hours later keeps the generation from
+// the cache's size limit while it reads, or learns it is gone. A nil index
+// and no error means it is gone, or a cleanup holds its environment now, or
+// what is there now is not what was staged: a generation of the same tree
+// that another stager built without every port, where this one's was strict.
+func reopen(ctx context.Context, earlier staged) (*Index, error) {
+	entry := earlier.entry
+	profile := filepath.Dir(filepath.Dir(entry))
+	guard, err := filelock.TryExisting(ctx, filepath.Join(profile, cacheLockName), filelock.Shared)
+	if errors.Is(err, filelock.ErrBusy) || errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer guard.Close()
+	if !validIndexEntry(entry) {
+		return nil, nil
+	}
+	meta, ok := readGeneration(entry)
+	if !ok || meta.Tree != filepath.Base(entry) || earlier.strict && !meta.Strict {
+		return nil, nil
+	}
+	if err := touchEntry(entry); err != nil {
+		return nil, err
+	}
 	return Open(entry)
 }

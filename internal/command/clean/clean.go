@@ -38,7 +38,7 @@ func cleanStates(merged, closed bool) []model.BranchState {
 }
 
 func Command(s *settings.Settings, streams term.Streams) *cobra.Command {
-	var merged, closed, yes, automatic, forget, plan bool
+	var merged, closed, yes, automatic, forget, plan, caches bool
 	var keptOnly bool
 	var where branchflags.BranchFlags
 	cmd := &cobra.Command{
@@ -92,11 +92,33 @@ terminal, pass --yes.
 -p, or --pr removes all kept clones for that branch. These leave the
 branch and its records alone. With no check or branch selector, --kept
 removes only expired failure clones.
---plan shows what it would remove, or forget, and removes nothing.`,
+--plan shows what it would remove, or forget, and removes nothing.
+
+--caches removes no branches and needs no checkout: it clears the port
+index cache (dockhand/indexes in your cache directory, or
+DOCKHAND_INDEX_CACHE) of indexes unused for cleanup.after, and of the
+least recently used past 500 MB for each platform and portindex indexed.
+The index later builds start from and the seven others most recently
+used are kept whatever the size, and so is any used within the hour. It
+says what it removed and the space freed, and names a cache another
+dockhand is using, which it leaves; --plan says what it would remove.
+Each index build, and the daily cleanup, does the same.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			if len(args) > 0 && where.Explicit() {
 				return errors.New("clean takes branch words or one selector, not both")
+			}
+			if caches {
+				// The cache is the user's, not the checkout's: no database
+				// is opened, and no checkout needed.
+				if len(args) > 0 || where.Explicit() || slices.ContainsFunc([]string{"merged", "closed", "delete", "kept"}, cmd.Flags().Changed) {
+					return errors.New("clean --caches clears the port index cache and takes no branches or other clean modes")
+				}
+				cache, err := s.ComposeOptions().IndexCache()
+				if err != nil {
+					return err
+				}
+				return cleanCaches(ctx, streams, cache, s.File.Cleanup.Age(), plan)
 			}
 			e, err := s.Open(ctx)
 			if err != nil {
@@ -256,6 +278,8 @@ removes only expired failure clones.
 	cmd.Flags().BoolVar(&automatic, "automatic", false, "run automatic cleanup's pass, when it is due, as a command starts it once its work is done")
 	cmd.Flags().BoolVar(&keptOnly, "kept", false, "remove kept clones; with a check name, remove that check's clones; with a branch selector, remove that branch's clones")
 	where.Register(cmd, s, "clean")
+	cmd.Flags().BoolVar(&caches, "caches", false, "clear the port index cache of indexes unused or past its size, and no branches")
+	cmd.MarkFlagsMutuallyExclusive("caches", "automatic")
 	_ = cmd.Flags().MarkHidden("automatic")
 	settings.SupportsJSON(cmd)
 	return cmd
@@ -359,6 +383,41 @@ func archivedKeptWords(kept []model.Branch) string {
 		return fmt.Sprintf("1 archived branch, %s, keeps its Git branch for archive --undo; %s.", kept[0].ShortName(), engine.ForgetWords(kept[0]))
 	}
 	return fmt.Sprintf("%d archived branches keep their Git branches for archive --undo; dockhand clean --delete -b <branch> forgets one for good, and status --all lists them.", len(kept))
+}
+
+// cleanCaches is clean --caches: the port index cache held to its age and
+// size now, as the daily cleanup does, and what it removed, or would, said.
+func cleanCaches(ctx context.Context, streams term.Streams, cache string, after time.Duration, plan bool) error {
+	collected, err := engine.CollectIndexCache(ctx, cache, after, time.Now(), plan)
+	paths, busy := []string{}, append([]string{}, collected.Busy...)
+	for _, item := range collected.Removed {
+		if item.Completed || plan {
+			paths = append(paths, item.Path)
+		}
+	}
+	freed := collected.Freed(plan)
+	streams.Emit(map[string]any{"indexes": paths, "freed_bytes": freed, "busy": busy, "applied": !plan})
+	out := streams.Prose()
+	switch {
+	case len(paths) == 0:
+		fmt.Fprintln(out, "Nothing to remove from the port index cache.")
+	case plan:
+		fmt.Fprintf(out, "Would remove %s from the port index cache, freeing %s.\n", prose.Plural(len(paths), "index"), prose.Bytes(freed))
+	default:
+		fmt.Fprintf(out, "Removed %s from the port index cache, freeing %s.\n", prose.Plural(len(paths), "index"), prose.Bytes(freed))
+	}
+	if streams.Verbose() > 0 {
+		for _, path := range paths {
+			fmt.Fprintf(out, "  %s\n", path)
+		}
+	}
+	for _, environment := range busy {
+		fmt.Fprintf(out, "Left %s: another dockhand is using it; run dockhand clean --caches again once it is done.\n", environment)
+	}
+	if plan && len(paths) > 0 {
+		fmt.Fprintln(out, "Nothing was removed (--plan).")
+	}
+	return err
 }
 
 // cleanAutomatically is decision 36's automatic pass, as a command starts it

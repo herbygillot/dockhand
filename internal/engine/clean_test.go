@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -393,6 +394,38 @@ func TestCleanupRemovesWhatCleanWouldAndOldIndexes(t *testing.T) {
 	again, err := e.Cleanup(t.Context(), session(t, e), 7*24*time.Hour)
 	require.NoError(t, err)
 	require.Zero(t, again.Removed(), "what is kept stays kept")
+}
+
+// The daily cleanup holds each indexing environment to its size limit as
+// well as its age: past 500 MB, the least recently used go that no build
+// seeds from, and it says the space they took (#415).
+func TestCleanupHoldsTheIndexCacheToItsSize(t *testing.T) {
+	t.Parallel()
+	_, e, _, _ := mergedBranch(t)
+	cache := t.TempDir()
+	e.options.Indexes = cache
+	profile := filepath.Join(cache, strings.Repeat("ab", 32))
+	require.NoError(t, os.MkdirAll(profile, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(profile, "cache.lock"), nil, 0o644))
+	var generations []string
+	for i := range 12 {
+		dir := filepath.Join(profile, "generations", fmt.Sprintf("%040x", i+1))
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "PortIndex"), nil, 0o644))
+		require.NoError(t, os.Truncate(filepath.Join(dir, "PortIndex"), 50_000_000))
+		used := at.Add(-time.Duration(i+2) * time.Hour)
+		require.NoError(t, os.Chtimes(dir, used, used))
+		generations = append(generations, dir)
+	}
+
+	report, err := e.Cleanup(t.Context(), session(t, e), 15*24*time.Hour)
+	require.NoError(t, err)
+	require.ElementsMatch(t, generations[10:], report.Indexes)
+	require.Equal(t, int64(100_000_000), report.IndexSpace)
+	require.Equal(t, "removed 2 port index generations (100 MB)", IndexCleanupWords(len(report.Indexes), report.IndexSpace))
+	for _, dir := range generations[:10] {
+		require.DirExists(t, dir)
+	}
 }
 
 // A branch checked out in a worktree clean keeps, one dockhand didn't make

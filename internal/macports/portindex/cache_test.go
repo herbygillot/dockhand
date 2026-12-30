@@ -2,6 +2,8 @@ package portindex
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -591,4 +593,121 @@ func TestAWaitForTheCacheIsSaid(t *testing.T) {
 	require.NoError(t, held.Close())
 	require.NoError(t, <-done)
 	require.Equal(t, []string{"Waiting for the PortIndex cache, which another dockhand is clearing of old indexes"}, said)
+}
+
+// A build holds its environment to the size limit once it is done: the
+// generations past it that no build seeds from go, and the one just built,
+// the latest, and the recent ones stay (#415).
+func TestABuildHoldsItsEnvironmentToTheSizeLimit(t *testing.T) {
+	f := newIndexFixture(t)
+	f.put("devel/working/Portfile", workingPortfile)
+	_, first := f.commit()
+	_, _, err := f.stage(model.Source{Tree: model.ObjectID(first)})
+	require.NoError(t, err)
+	old := time.Now().Add(-3 * time.Hour)
+	var stale []string
+	for i := range recentSeedLimit + 2 {
+		path := filepath.Join(f.environment(), generationsDirectory, fmt.Sprintf("%040x", i+1))
+		require.NoError(t, os.MkdirAll(path, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(path, portIndexName), []byte("x"), 0600))
+		at := old.Add(-time.Duration(i) * time.Minute)
+		require.NoError(t, os.Chtimes(path, at, at))
+		stale = append(stale, path)
+	}
+	defer func(limit int64) { sizeLimit = limit }(sizeLimit)
+	sizeLimit = 1
+
+	f.put("devel/working/Portfile", strings.Replace(workingPortfile, "version 1", "version 2", 1))
+	_, second := f.commit()
+	index, _, err := f.stage(model.Source{Tree: model.ObjectID(second)})
+	require.NoError(t, err)
+	requireVersion(t, index, "working", "2")
+	generations := filepath.Join(f.environment(), generationsDirectory)
+	require.DirExists(t, filepath.Join(generations, second))
+	require.DirExists(t, filepath.Join(generations, first))
+	// The new one, the latest, the first, and 6 of the stale ones are the
+	// 8 most recently used.
+	for _, path := range stale[:recentSeedLimit-2] {
+		require.DirExists(t, path)
+	}
+	for _, path := range stale[recentSeedLimit-2:] {
+		require.NoDirExists(t, path)
+	}
+
+	// Reusing a generation builds nothing, and prunes nothing.
+	extra := filepath.Join(generations, fmt.Sprintf("%040x", 99))
+	require.NoError(t, os.MkdirAll(extra, 0700))
+	require.NoError(t, os.Chtimes(extra, old.Add(-time.Hour), old.Add(-time.Hour)))
+	_, _, err = f.stage(model.Source{Tree: model.ObjectID(second)})
+	require.NoError(t, err)
+	require.DirExists(t, extra)
+}
+
+// A stager that comes back to a tree it staged marks its generation used,
+// and stages it again where the cache has let it go meanwhile, as serve
+// does hours later (#415).
+func TestAStagerComingBackToATreeKeepsOrRestagesItsGeneration(t *testing.T) {
+	f := newIndexFixture(t)
+	f.put("devel/working/Portfile", workingPortfile)
+	commit, tree := f.commit()
+	source := model.Source{Commit: model.ObjectID(commit), Tree: model.ObjectID(tree)}
+	snapshot, err := f.repo.Materialize(t.Context(), tree)
+	require.NoError(t, err)
+	t.Cleanup(func() { snapshot.Close() })
+	into, err := macports.NewTree(source, snapshot.Root, testPlatform)
+	require.NoError(t, err)
+	stager := &Stager{Repo: f.repo, Config: f.config}
+	_, err = stager.Index(t.Context(), into)
+	require.NoError(t, err)
+	generation := filepath.Join(f.environment(), generationsDirectory, tree)
+	old := time.Now().Add(-5 * time.Hour)
+	require.NoError(t, os.Chtimes(generation, old, old))
+
+	index, err := stager.Index(t.Context(), into)
+	require.NoError(t, err)
+	requireVersion(t, index, "working", "1")
+	info, err := os.Stat(generation)
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now(), info.ModTime(), time.Minute)
+
+	require.NoError(t, os.RemoveAll(generation))
+	index, err = stager.Index(t.Context(), into)
+	require.NoError(t, err)
+	requireVersion(t, index, "working", "1")
+	require.DirExists(t, generation)
+}
+
+// A stager that staged a candidate strictly doesn't take, coming back to
+// it, a generation of the same tree another stager built since without
+// every port: it stages the strict one again (#415).
+func TestAStagerComingBackToAStrictTreeTakesNoPartialOne(t *testing.T) {
+	f := newIndexFixture(t)
+	f.put("devel/working/Portfile", workingPortfile)
+	base, _ := f.commit()
+	f.put("devel/working/Portfile", strings.Replace(workingPortfile, "version 1", "version 2", 1))
+	commit, tree := f.commit()
+	source := model.Source{Commit: model.ObjectID(commit), Tree: model.ObjectID(tree), Base: model.ObjectID(base)}
+	snapshot, err := f.repo.Materialize(t.Context(), tree)
+	require.NoError(t, err)
+	t.Cleanup(func() { snapshot.Close() })
+	into, err := macports.NewTree(source, snapshot.Root, testPlatform)
+	require.NoError(t, err)
+	stager := &Stager{Repo: f.repo, Config: f.config}
+	_, err = stager.Index(t.Context(), into)
+	require.NoError(t, err)
+	generation := filepath.Join(f.environment(), generationsDirectory, tree)
+	meta, ok := readGeneration(generation)
+	require.True(t, ok)
+	require.True(t, meta.Strict)
+
+	meta.Strict = false
+	encoded, err := json.Marshal(meta)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(generation, generationFileName), encoded, 0600))
+	index, err := stager.Index(t.Context(), into)
+	require.NoError(t, err)
+	requireVersion(t, index, "working", "2")
+	meta, ok = readGeneration(generation)
+	require.True(t, ok)
+	require.True(t, meta.Strict, "staged strictly again")
 }

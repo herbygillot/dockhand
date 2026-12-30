@@ -290,6 +290,20 @@ Cleanup preserves open work and evidence still in use. It is not a substitute
 for inspecting a branch before removing its worktree. `dockhand clean --plan`
 previews explicit cleanup; `dockhand usage branches` covers branch retirement.
 
+The port index cache (`dockhand/indexes` in the user cache directory,
+`~/Library/Caches` on macOS, or `DOCKHAND_INDEX_CACHE`) keeps one index per
+source tree for each platform and `portindex` indexed. Each one's indexes are
+held to 500 MB, measured by their files' length: past that, the least recently
+used go. The index later builds start from, the newest of an upstream tree,
+and the seven others most recently used are kept whatever the size, and so is
+any used within the last hour. An index unused for `cleanup.after` goes
+whatever the size, except the one later builds start from. Each index build
+applies the size limit once it is done, and the daily cleanup applies both.
+`dockhand clean --caches` applies both now, without a checkout, says what it
+removed and the space freed, and names a cache another dockhand is using,
+which it leaves; `--plan` says what it would remove. An index that was removed
+is built again from a newer one when its tree is needed.
+
 Durations use values such as `30m`, `6h`, or, for retention, `15d`. Storage
 sizes accept decimal units such as `30GB` and `1.5TB`, or binary units such as
 `64GiB`. `30GB` means 30,000,000,000 bytes.

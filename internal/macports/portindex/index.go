@@ -201,7 +201,20 @@ func Stage(ctx context.Context, repo *git.Repository, source model.Source, platf
 	if err != nil {
 		return "", err
 	}
-	defer cache.Close()
+	entry, err := cache.stage(ctx, repo, source, root, projection)
+	cache.Close()
+	if cache.built {
+		pruneAfterBuild(ctx, cache.directory, sizeLimit)
+	}
+	return entry, err
+}
+
+// sizeLimit is SizeLimit, which tests lower.
+var sizeLimit = SizeLimit
+
+// stage is Stage in an open cache: it builds what the source needs and
+// installs the source's generation into root.
+func (c *cache) stage(ctx context.Context, repo *git.Repository, source model.Source, root string, projection macports.Projection) (string, error) {
 	baseTree, err := sourceBaseTree(ctx, repo, source)
 	if err != nil {
 		return "", err
@@ -217,7 +230,7 @@ func Stage(ctx context.Context, repo *git.Repository, source model.Source, platf
 		if string(source.Base) != baseTree {
 			baseCommit = string(source.Base)
 		}
-		if _, err := cache.ensure(ctx, repo, baseTree, named("base", baseCommit, baseTree), "", nil, false, nil, true, baseCommit); err != nil {
+		if _, err := c.ensure(ctx, repo, baseTree, named("base", baseCommit, baseTree), "", nil, false, nil, true, baseCommit); err != nil {
 			return "", err
 		}
 		// The candidate indexes strictly, every port it changes, from the
@@ -229,7 +242,7 @@ func Stage(ctx context.Context, repo *git.Repository, source model.Source, platf
 		if err != nil {
 			return "", err
 		}
-		entry, err = cache.ensure(ctx, repo, tree, "the revision's tree "+tree[:12], root, projection, !requiresFullIndex(changed), []string{baseTree}, false, string(source.Commit))
+		entry, err = c.ensure(ctx, repo, tree, "the revision's tree "+tree[:12], root, projection, !requiresFullIndex(changed), []string{baseTree}, false, string(source.Commit))
 		if err != nil {
 			return "", err
 		}
@@ -245,7 +258,7 @@ func Stage(ctx context.Context, repo *git.Repository, source model.Source, platf
 		if commit == "" && baseTree != "" && string(source.Base) != baseTree {
 			commit = string(source.Base)
 		}
-		entry, err = cache.ensure(ctx, repo, tree, named("", commit, tree), root, projection, false, nil, true, commit)
+		entry, err = c.ensure(ctx, repo, tree, named("", commit, tree), root, projection, false, nil, true, commit)
 		if err != nil {
 			return "", err
 		}
