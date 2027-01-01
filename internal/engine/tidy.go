@@ -606,6 +606,12 @@ func closesFor(branch model.Branch, edits []model.Edit, directory string) []stri
 	return branch.Closes
 }
 
+// Body is the commit's body as proposed, less its trailer paragraph,
+// which Trailers says.
+func (g TidyGroup) Body() string {
+	return commitmsg.Body(g.Message)
+}
+
 // Trailers are the lines of a group's message's trailer paragraph
 // (commitmsg.SplitTrailers): those it keeps, Closes:, See:, and the
 // attribution trailers a person wrote, and dockhand's own Generated-By,

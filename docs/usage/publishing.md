@@ -46,7 +46,9 @@ dockhand tidy -b jq-update --plan
 ```
 
 This shows the proposal without applying it. Read the grouping, subjects,
-findings, and any explanation that a change needs your review. A finding's
+bodies, findings, and any explanation that a change needs your review. An
+update's commit carries a body of its own: the version it updates from and, where
+the release's page or tags are known, a link to it. A finding's
 bracketed code can be explained with `dockhand explain <code>` using the code
 printed in your output.
 

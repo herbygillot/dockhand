@@ -45,6 +45,11 @@ func TestTidyAppliesDockhandsOwnEditsAndUndoPutsThemBack(t *testing.T) {
 	out, _, err := cmdtest.Dockhand(t, "tidy", "--plan")
 	require.NoError(t, err)
 	require.Contains(t, out, "jq-update · edits not yet committed\n\nProposed commit\n  1  jq: update to 1.8.1\n       includes edits not yet committed\n       files: textproc/jq/Portfile\n")
+	// The body the update gives it is said, where field testing read a
+	// proposal showing none as having none (#417); its trailer is said
+	// once, as what it adds.
+	require.Contains(t, out, "       body:\n         Updates from 1.7.1.\n")
+	require.Equal(t, 1, strings.Count(out, "Generated-By:"), out)
 	require.Equal(t, "jq: 1.7.1", testsupport.Git(t, dir, "log", "-1", "--format=%s"), "a plan changes nothing")
 
 	out, _, err = cmdtest.Dockhand(t, "tidy")

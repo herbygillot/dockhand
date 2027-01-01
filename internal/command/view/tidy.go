@@ -82,7 +82,15 @@ func WriteTidyPlan(out, raw io.Writer, plan engine.TidyPlan, saved bool) {
 		if group.Author.Name != "" && (saved || len(group.Combines) > 0) {
 			fmt.Fprintf(out, "       author: %s <%s>\n", group.Author.Name, group.Author.Email)
 		}
-		if body = strings.TrimSpace(body); body != "" && saved {
+		// A proposal's body is said as well, the one its edits give it or
+		// the commit's it keeps: field testing took a proposal with none
+		// shown to have none, and wrote the update's "Updates from" line
+		// by hand (hwatch, #417).
+		if !saved {
+			// Its trailers are said above, as what it keeps and adds.
+			body = group.Body()
+		}
+		if body = strings.TrimSpace(body); body != "" {
 			fmt.Fprintln(out, "       body:")
 			for _, line := range strings.Split(body, "\n") {
 				if strings.TrimSpace(line) == "" {
