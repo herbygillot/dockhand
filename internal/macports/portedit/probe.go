@@ -160,16 +160,22 @@ func (p *VersionProbe) EvaluateVersions(ctx context.Context, values []string) ([
 // release found already: its version and its source, the tag or the
 // archive's spelling, in the same repository. Equal versions alone could
 // hide another source, v2.0 and v2_0 evaluating to one 2.0 (Codex's review
-// of #402). A commit pin moves its commit at the same version, and is
-// never at it.
+// of #402). A commit pin is at its release where the port pins the
+// release's commit, at its version, in the same repository; another
+// commit, at the same version too, is checked as an edit (hwatch, field
+// testing's 2027-01-01 notes).
 func (p *VersionProbe) AtRelease(release model.Release) bool {
 	port := p.input.info
-	if release.Pinned || release.Version != port.Version {
+	if release.Version != port.Version {
 		return false
 	}
 	spec, err := portsource.Interpret(port, portsource.Edit)
 	if err != nil {
 		return false
+	}
+	if release.Pinned {
+		return spec.Forge != "" && release.Forge == string(spec.Forge) && release.Instance == spec.Instance && release.Repository == spec.Repository &&
+			release.Commit == spec.SourceVersion && release.Tag == release.Commit
 	}
 	if spec.Forge == "" {
 		return release.Forge == "" && release.SourceSpelling() == cmp.Or(spec.SourceVersion, port.Version)

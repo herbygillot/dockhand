@@ -59,6 +59,11 @@ func versionFixture(t *testing.T, style, extra string, handler http.HandlerFunc)
 	if style == "calculated" {
 		declaration = "version [format %s 1.0]\ngithub.setup owner fixture $version v\n"
 	}
+	// A commit pin with a version line of its own, as hwatch's github.setup
+	// names a commit and its version 0.4.3 follows it.
+	if style == "pinned" {
+		declaration = "options livecheck.type livecheck.url livecheck.version livecheck.branch\ngithub.setup owner fixture " + pinnedCommit + " \"\"\nversion 1.0\nlivecheck.type git\nlivecheck.url https://github.com/owner/fixture.git\nlivecheck.version ${github.version}\n"
+	}
 	contents := `PortSystem 1.0
 name fixture
 categories devel
@@ -531,6 +536,54 @@ func TestAReleaseFoundAlreadyThatThePortIsAtIsCurrent(t *testing.T) {
 	request.Release = &pinned
 	again, _ = service.ResolveRelease(yours(t), request)
 	require.False(t, again.NoUpdate, "a commit pin moves its commit at the same version")
+}
+
+// pinnedCommit is the commit the "pinned" fixture's github.setup names,
+// with digits, as a version input has.
+var pinnedCommit = strings.Repeat("b1", 20)
+
+// A commit pin's release found already, as an update keeps one on its
+// branch, is current where the port, as the branch has it, selects its
+// commit at its version from the same repository: ship goes on to commit
+// and check, where checking it as an edit found no version input to
+// select the commit (hwatch, field testing's 2027-01-01 notes). Another
+// commit is checked as an edit, as before.
+func TestACommitPinsReleaseThatThePortIsAtIsCurrent(t *testing.T) {
+	t.Parallel()
+	service, request := versionFixture(t, "pinned", "", func(w http.ResponseWriter, r *http.Request) {})
+	found := model.Release{ReleaseSelection: model.ReleaseSelection{Requested: "1.0", CurrentVersion: "0.9"}, Version: "1.0", SourceVersion: pinnedCommit, Pinned: true,
+		Forge: "github", Instance: "https://github.com", Repository: "owner/fixture", Tag: pinnedCommit, Commit: pinnedCommit}
+	request.Version, request.Release = found.Requested, &found
+	current, err := service.ResolveRelease(yours(t), request)
+	require.NoError(t, err)
+	require.True(t, current.NoUpdate)
+	require.Equal(t, "1.0", current.CurrentVersion)
+	require.Equal(t, pinnedCommit, current.Commit)
+	request.Release = &current
+	prepared, err := service.Prepare(yours(t), request)
+	require.NoError(t, err)
+	require.Empty(t, prepared.Files, "the update has nothing to write")
+
+	// Another commit is checked as an edit, as before: at another version
+	// it is moved to, and at the same version it isn't current.
+	other := strings.Repeat("c2", 20)
+	for _, version := range []string{"1.1", "1.0"} {
+		moved := found
+		moved.Requested, moved.Version, moved.SourceVersion, moved.Tag, moved.Commit = version, version, other, other, other
+		request.Version, request.Release = version, &moved
+		again, err := service.ResolveRelease(yours(t), request)
+		if version == "1.1" {
+			require.NoError(t, err)
+		}
+		require.False(t, again.NoUpdate, version)
+	}
+	// The same commit from another repository isn't the source the port
+	// is at.
+	elsewhere := found
+	elsewhere.Repository = "someone/else"
+	request.Version, request.Release = elsewhere.Requested, &elsewhere
+	again, _ := service.ResolveRelease(yours(t), request)
+	require.False(t, again.NoUpdate)
 }
 
 // An option that reads the port's build directory, as a PEP 517 port's
